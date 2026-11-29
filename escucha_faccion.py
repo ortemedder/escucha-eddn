@@ -4,7 +4,9 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.6"                # v12.6: mineria (anillos, hotspots y precio de los minerales en tus estaciones)
+VERSION = "v12.7"                # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
+                                 #        (vecinos: solo expansiones que alcanzan un sistema nuestro y 7 dias) y tick_prox unico
+                                 # v12.6: mineria (anillos, hotspots y precio de los minerales en tus estaciones)
 # v12.5: historial.json (influencia de los rivales, zonas de conflicto y portanaves, 60 dias)
                                  #        y relleno diario de madrugada (6:30 hora de la Orange Pi, menos el dia del semanal)
                                  # v12.4: el relleno lee tambien los atraques (Docked): mas visitas, como cuenta el escucha en vivo
@@ -291,6 +293,27 @@ def _a_epoch(v):
         return int(float(v)) if v.replace(".", "").isdigit() else iso2epoch(v.replace(" ", "T"))
     return 0
 
+def tick_unico():
+    """v12.7: proximo tick, uno solo para la web, el parte y el Almirantazgo (antes cada uno calculaba el suyo).
+    El mas temprano de los sistemas con prevision fiable (+-3 h); si no hay, el ultimo tick de la galaxia + 24 h."""
+    ahora, mejor, disp = time.time(), 0, None
+    for v in DB["sistemas"].values():
+        p, d = v.get("tick_prox"), v.get("tick_disp")
+        if not p or d is None or d > 180 or v.get("fuera"):
+            continue
+        while p < ahora - 1800:
+            p += 86400
+        if not mejor or p < mejor:
+            mejor, disp = p, d
+    fuente = "sistemas"
+    if not mejor and DB.get("tick_global"):
+        mejor, fuente = DB["tick_global"] + 86400, "galaxia"
+        while mejor < ahora - 1800:
+            mejor += 86400
+    if mejor and (DB.get("tick_prox") != int(mejor) or DB.get("tick_fuente") != fuente):
+        DB["tick_prox"], DB["tick_disp"], DB["tick_fuente"] = int(mejor), disp, fuente
+        dirty[0] = True
+
 def tick_global_loop():                                  # tick de la galaxia (comunidad EDCD), de respaldo
     time.sleep(5)
     log("Tick global: consultando tick.edcd.io")
@@ -327,6 +350,12 @@ DQL = threading.Lock()                           # cerrojo propio de la cola de 
 NQ = []                                          # v11.6: noticias nuevas, pendientes de pasar a DB["noticias"]
 
 def discord(txt):
+    try:                                                  # v12.7: en un sistema con operacion propia, se dice
+        op = next((es_op(n) for n in _re.findall(r"\*\*(.+?)\*\*", txt) if es_op(n)), None)
+        if op:
+            txt += f"\n🛡 Operación propia en **{op['sys']}**: {op['txt']}"
+    except Exception:
+        pass
     with DQL:
         DQ.append([txt, time.time(), 0])                 # texto, cuando se creo, cuando reintentar
         NQ.append([txt, int(time.time())])               # v11.6: tambien va a La Cronica de Sion (web)
@@ -549,7 +578,7 @@ def gh_loop():
             token = ""
         if token:
             with lock:
-                h = hashlib.md5((json.dumps(DB["sistemas"], sort_keys=True) + str(DB.get("tick_global")) + json.dumps(DB.get("thargoides"), sort_keys=True)
+                h = hashlib.md5((json.dumps(DB["sistemas"], sort_keys=True) + str(DB.get("tick_global")) + str(DB.get("tick_prox")) + json.dumps(DB.get("thargoides"), sort_keys=True)
                                  + json.dumps(DB.get("expansion"), sort_keys=True) + json.dumps(DB.get("codice"), sort_keys=True)
                                  + json.dumps(DB.get("ataques"), sort_keys=True) + json.dumps(DB.get("conflictos_hist"), sort_keys=True)
                                  + json.dumps(DB.get("rivales"), sort_keys=True) + json.dumps(DB.get("vecinos"), sort_keys=True)
@@ -1180,8 +1209,12 @@ def vecinos(sname, m, t, propio=False):
                 if d_ <= CFG["expansion_ly"] and len(noms) < 7 and e_["n"] not in noms:
                     obj.append([n, round(d_, 1)])
             e_["obj"] = sorted(obj, key=lambda x: x[1])[:12]
-        V[sname] = {"pos": pos, "ly": round(ly, 1), "junto": junto, "propio": propio, "nfac": len(facs),
-                    "exp": exp, "ret": ret, "t": t}
+        exp_g = [e_ for e_ in exp if e_["obj"] or propio]  # v12.7: en faccion.json solo las que alcanzan un sistema nuestro
+        if exp_g or ret:
+            V[sname] = {"pos": pos, "ly": round(ly, 1), "junto": junto, "propio": propio, "nfac": len(facs),
+                        "exp": exp_g, "ret": ret, "t": t}
+        else:
+            V.pop(sname, None)
         dirty[0] = True
         for e_ in exp:                                    # v11.8: una sola noticia por faccion (antes una por sistema de origen)
             a_ = A.get(e_["n"])
@@ -1428,7 +1461,7 @@ def revisa_ataques():
                 continue
             p = _pico_vis(v)
             baja = v["prev"] - v["inf"] if v.get("prev") is not None else 0
-            if p and baja >= 1 and not [c for c in v.get("conflictos") or [] if c.get("estado") in ("active", "pending")]:   # v10: con conflicto manda el marcador
+            if p and baja >= 1 and not es_op(n) and not [c for c in v.get("conflictos") or [] if c.get("estado") in ("active", "pending")]:   # v10: con conflicto manda el marcador; v12.7: ni en operacion propia
                 vistos.add(n)
                 a = act.get(n)
                 if not a:                                # ataque nuevo
@@ -1742,6 +1775,68 @@ def lee_fija(txt):
             out.append([tit.strip(), resto.strip()])
     return out
 
+# ---------- v12.7: operaciones propias (operaciones.txt de cdsn-datos; mismo formato que la web y alertas.py) ----------
+OPS = {}                                         # {sistema_en_minusculas: {"sys","txt","hasta"}} solo las vigentes
+
+def lee_ops(txt, ajustes=None):
+    out, ahora = {}, time.time()
+    if (ajustes or {}).get("operaciones") is False:      # interruptor general del Almirantazgo
+        return out
+    for l in (txt or "").splitlines():
+        if "=" not in l or l.lstrip().startswith("#") or l.lstrip().lower().startswith("[off]"):
+            continue
+        a, b = [x.strip() for x in l.split("=", 1)]
+        if not a or not b:
+            continue
+        hasta = ahora + 7 * 86400                         # sin fecha: 7 dias (la web cuenta desde el cambio del archivo)
+        m = _re.search(r"[·\-,;]?\s*hasta\s+(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\s*$", b, _re.I)
+        if m:
+            d, me, y = int(m.group(1)), int(m.group(2)), m.group(3)
+            y = int(y) if y else time.gmtime().tm_year
+            y = y + 2000 if y < 100 else y
+            try:
+                f = calendar.timegm((y, me, d, 22, 59, 0)) # 23:59 hora de España (invierno)
+                if not m.group(3) and f < ahora - 180 * 86400:
+                    f = calendar.timegm((y + 1, me, d, 22, 59, 0))
+                hasta = f
+            except (ValueError, OverflowError):
+                pass
+            b = b[:m.start()].strip(" ·-,;")
+        if hasta < ahora:
+            continue
+        out[a.lower()] = {"sys": a, "txt": b, "hasta": int(hasta)}
+    return out
+
+def es_op(sysname):
+    o = OPS.get((sysname or "").lower())
+    return o if o and o["hasta"] > time.time() else None
+
+def ops_loop():
+    base = f"https://raw.githubusercontent.com/{CFG['github']}/main/"
+    time.sleep(60)
+    while True:
+        try:
+            q = "?" + str(int(time.time()))
+            hd = {"User-Agent": "PanelEliteRPi-escucha/1.0"}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(base + "ajustes.json" + q, headers=hd), timeout=20) as r:
+                    aj = json.loads(r.read().decode("utf-8"))
+            except Exception:
+                aj = {}
+            with urllib.request.urlopen(urllib.request.Request(base + "operaciones.txt" + q, headers=hd), timeout=20) as r:
+                N = lee_ops(r.read().decode("utf-8"), aj)
+            if set(N) != set(OPS):
+                log("Operaciones propias:", ", ".join(x["sys"] for x in N.values()) or "ninguna")
+            OPS.clear(); OPS.update(N)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                OPS.clear()
+            else:
+                log("Operaciones:", e)
+        except Exception as e:
+            log("Operaciones:", e)
+        time.sleep(600)
+
 def fija_loop():
     url = f"https://raw.githubusercontent.com/{CFG['github']}/main/noticia_fija.txt"
     time.sleep(90)
@@ -1899,9 +1994,15 @@ def saver_loop():
                 va_ = DB.get("vec_av") or {}                     # v11.8: expansiones publicadas sin noticias en 10 dias
                 for k in [k for k, v in va_.items() if time.time() - (v.get("ult") or 0) > 10 * 86400]:
                     va_.pop(k, None)
-                vz_ = DB.get("vecinos") or {}                    # v11: expansiones/retiradas sin noticias en 10 dias
-                for k in [k for k, v in vz_.items() if time.time() - (v.get("t") or 0) > 10 * 86400]:
+                vz_ = DB.get("vecinos") or {}                    # v11: expansiones/retiradas sin noticias; v12.7: 7 dias (antes 10)
+                for k in [k for k, v in vz_.items() if time.time() - (v.get("t") or 0) > 7 * 86400]:
                     vz_.pop(k, None)
+                for k, v in list(vz_.items()):                   # v12.7: fuera las expansiones que no alcanzan ningun sistema nuestro
+                    if not v.get("propio"):
+                        v["exp"] = [e_ for e_ in v.get("exp") or [] if e_.get("obj")]
+                    if not v.get("exp") and not v.get("ret"):
+                        vz_.pop(k, None)
+                tick_unico()                                     # v12.7
                 ez_ = DB.get("expansion") or {}                  # v8: candidatos sin noticias en 14 dias
                 for k in [k for k, v in ez_.items() if time.time() - (v.get("t") or 0) > 14 * 86400]:
                     ez_.pop(k, None)
@@ -1918,6 +2019,6 @@ def saver_loop():
 if __name__ == "__main__":
     load()
     log(f"Escucha EDDN {VERSION} · escuchando a '{FAC}' · {len(DB['sistemas'])} sistemas conocidos · puerto {CFG['puerto']}")
-    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop):
+    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop):
         threading.Thread(target=fn, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", CFG["puerto"]), H).serve_forever()
