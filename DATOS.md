@@ -41,6 +41,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `sistemas` | Un objeto por sistema (ver punto 3) | v1 |
 | `eddn` | `ok` conectado, `ultimo` último dato nuestro, `msgs` mensajes, `mios` datos útiles, `descartados` sospechosos, `malos` ilegibles | v1 |
 | `tick_global` | Último tick de la galaxia (tick.edcd.io) | v4 |
+| `tick_prox` / `tick_disp` / `tick_fuente` | Próximo tick, uno solo para la web, el parte y el Almirantazgo (± min; "sistemas" o "galaxia") | v12.7 |
 | `zona` | Powerplay de sistemas a menos de 20 al: `pos`, `pot`, `est`, `prog`, `pots`, `t` | v3 |
 | `thargoides` | Sistemas a menos de 20 al con thargoides: estado, progreso, puertos, `junto`, `ly` | v7 |
 | `expansion` | Candidatos para expandirse (sin CDSN, menos de 7 facciones): `ly`, `junto`, `nfac`, `pob`, `ctrl_n` | v8 |
