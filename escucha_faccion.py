@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.7"                # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
+VERSION = "v12.8"                # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
+                                 # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
                                  #        (vecinos: solo expansiones que alcanzan un sistema nuestro y 7 dias) y tick_prox unico
                                  # v12.6: mineria (anillos, hotspots y precio de los minerales en tus estaciones)
 # v12.5: historial.json (influencia de los rivales, zonas de conflicto y portanaves, 60 dias)
@@ -294,22 +295,23 @@ def _a_epoch(v):
     return 0
 
 def tick_unico():
-    """v12.7: proximo tick, uno solo para la web, el parte y el Almirantazgo (antes cada uno calculaba el suyo).
-    El mas temprano de los sistemas con prevision fiable (+-3 h); si no hay, el ultimo tick de la galaxia + 24 h."""
-    ahora, mejor, disp = time.time(), 0, None
-    for v in DB["sistemas"].values():
-        p, d = v.get("tick_prox"), v.get("tick_disp")
-        if not p or d is None or d > 180 or v.get("fuera"):
-            continue
-        while p < ahora - 1800:
-            p += 86400
-        if not mejor or p < mejor:
-            mejor, disp = p, d
-    fuente = "sistemas"
-    if not mejor and DB.get("tick_global"):
-        mejor, fuente = DB["tick_global"] + 86400, "galaxia"
-        while mejor < ahora - 1800:
-            mejor += 86400
+    """v12.7/v12.8: proximo tick, uno solo para la web, el parte y el Almirantazgo.
+    El de la galaxia (tick.edcd.io) + 24 h; la prevision por sistemas solo si aun no hay tick de la galaxia."""
+    ahora, mejor, disp, fuente = time.time(), 0, None, "galaxia"
+    if DB.get("tick_global"):
+        mejor = DB["tick_global"] + 86400
+    else:
+        fuente = "sistemas"
+        for v in DB["sistemas"].values():
+            p, d = v.get("tick_prox"), v.get("tick_disp")
+            if not p or d is None or d > 180 or v.get("fuera"):
+                continue
+            while p < ahora - 1800:
+                p += 86400
+            if not mejor or p < mejor:
+                mejor, disp = p, d
+    while mejor and mejor < ahora - 1800:
+        mejor += 86400
     if mejor and (DB.get("tick_prox") != int(mejor) or DB.get("tick_fuente") != fuente):
         DB["tick_prox"], DB["tick_disp"], DB["tick_fuente"] = int(mejor), disp, fuente
         dirty[0] = True
