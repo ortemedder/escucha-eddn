@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.9"                # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
+VERSION = "v12.10"               # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
+                                 # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
                                  # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
                                  # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
                                  #        (vecinos: solo expansiones que alcanzan un sistema nuestro y 7 dias) y tick_prox unico
@@ -1058,9 +1059,9 @@ def mercado(m, mine, t, sch):
             mi_ = [{"n": MINERALES[c["name"].lower()], "p": c["sellPrice"], "d": c.get("demand")}   # v12.6
                    for c in dem if c["name"].lower() in MINERALES]
             e["mer"] = {"t": t, "n": len(C), "min": sorted(mi_, key=lambda x: -x["p"]),
-                        "vende": [{"n": c["name"], "p": c["sellPrice"], "d": c.get("demand")} for c in sorted(dem, key=lambda c: -c["sellPrice"])[:5]],
+                        "vende": [{"n": c["name"], "p": c["sellPrice"], "d": c.get("demand")} for c in sorted(dem, key=lambda c: -c["sellPrice"])[:12]],
                         "alta": [{"n": c["name"], "p": c["sellPrice"], "m": c["meanPrice"]} for c in sorted(alta, key=lambda c: -c["sellPrice"] / c["meanPrice"])[:5]],
-                        "barato": [{"n": c["name"], "p": c["buyPrice"], "m": c["meanPrice"], "s": c.get("stock")} for c in sorted(bar, key=lambda c: c["buyPrice"] / c["meanPrice"])[:5]]}
+                        "barato": [{"n": c["name"], "p": c["buyPrice"], "m": c["meanPrice"], "s": c.get("stock")} for c in sorted(bar, key=lambda c: c["buyPrice"] / c["meanPrice"])[:12]]}
         elif "/shipyard/" in sch:
             e["naves"], e["naves_t"] = sorted(m.get("ships") or []), t
         elif "/outfitting/" in sch:
