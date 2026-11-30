@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.8"                # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
+VERSION = "v12.9"                # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
+                                 # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
                                  # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
                                  #        (vecinos: solo expansiones que alcanzan un sistema nuestro y 7 dias) y tick_prox unico
                                  # v12.6: mineria (anillos, hotspots y precio de los minerales en tus estaciones)
@@ -1883,6 +1884,60 @@ def arq_nombres(txt):
             out.add(n)
     return out
 
+# ---------- v12.9: copia de seguridad diaria (04:10 hora de la Orange Pi) en cdsn-datos/respaldo/ ----------
+# Solo los ajustes; las claves (github_token.txt, discord_webhook.txt) NUNCA se suben: si se pierden se crean otras.
+RESPALDO = ["config.json", "sistemas.txt"]
+NUNCA = ("github_token.txt", "discord_webhook.txt")
+
+def respaldo_loop():
+    tf = os.path.join(HERE, "github_token.txt")
+    hecho = None
+    time.sleep(90)
+    while True:
+        lt = time.localtime()
+        if hecho != lt.tm_yday and (lt.tm_hour, lt.tm_min) >= (CFG.get("respaldo_hora", 4), CFG.get("respaldo_min", 10)):
+            hecho = lt.tm_yday
+            try:
+                token = open(tf).read().strip()
+            except OSError:
+                token = ""
+            subidos = []
+            for nom in RESPALDO:
+                if nom in NUNCA or not token:
+                    continue
+                f = os.path.join(HERE, nom)
+                try:
+                    body = open(f, encoding="utf-8").read()
+                except OSError:
+                    continue
+                if any(k in body for k in ("ghp_", "github_pat_", "discord.com/api/webhooks")):   # por si alguien pega una clave dentro
+                    log("Respaldo:", nom, "parece tener una clave dentro: no se sube")
+                    continue
+                api = f"https://api.github.com/repos/{CFG['github']}/contents/respaldo/escucha_{nom}"
+                hdr = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+                       "User-Agent": "PanelEliteRPi-escucha/1.0", "X-GitHub-Api-Version": "2022-11-28"}
+                try:
+                    sha, ant = None, None
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(api, headers=hdr), timeout=20) as r:
+                            j = json.loads(r.read().decode())
+                        sha, ant = j.get("sha"), base64.b64decode(j.get("content") or "").decode("utf-8")
+                    except urllib.error.HTTPError as e:
+                        if e.code != 404:
+                            raise
+                    if ant == body:                      # sin cambios: no se sube nada
+                        continue
+                    put = {"message": f"Respaldo del escucha: {nom} " + time.strftime("%d/%m/%Y"),
+                           "content": base64.b64encode(body.encode("utf-8")).decode()}
+                    if sha:
+                        put["sha"] = sha
+                    urllib.request.urlopen(urllib.request.Request(api, data=json.dumps(put).encode(), headers=hdr, method="PUT"), timeout=30).read()
+                    subidos.append(nom)
+                except Exception as e:
+                    log("Respaldo:", nom, e)
+            log("Respaldo:", ", ".join(subidos) + " subido(s)" if subidos else "sin cambios")
+        time.sleep(300)
+
 def arq_loop():
     tf = os.path.join(HERE, "github_token.txt")
     api = f"https://api.github.com/repos/{CFG['github']}/contents/arquitectos.txt"
@@ -2021,6 +2076,6 @@ def saver_loop():
 if __name__ == "__main__":
     load()
     log(f"Escucha EDDN {VERSION} · escuchando a '{FAC}' · {len(DB['sistemas'])} sistemas conocidos · puerto {CFG['puerto']}")
-    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop):
+    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop):
         threading.Thread(target=fn, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", CFG["puerto"]), H).serve_forever()
