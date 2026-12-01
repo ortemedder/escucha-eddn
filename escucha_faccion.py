@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.10"               # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
+VERSION = "v12.11"               # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
+                                 # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
                                  # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
                                  # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
                                  # v12.7: operaciones.txt (sin POSIBLE ATAQUE en nuestras operaciones), faccion.json mas ligero
@@ -484,10 +485,16 @@ def avisos(sysname, old, new):
     for r_ in new.get("rivales") or []:                  # v8: rival que sube 3 ticks seguidos
         if r_["racha"] == 3 and (old.get("rach") or {}).get(r_["n"], 0) == 2 and r_["dif"] > -15:
             discord(f"⬆️ **{sysname}**: **{r_['n']}** lleva 3 ticks seguidos subiendo ({r_['inf']:.1f} %, {r_['dif']:+.1f} sobre nosotros)".replace(".", ","))
-    o_ret = {x.get("n") for x in old.get("todas") or [] if "Retreat" in (x.get("act") or []) + (x.get("pend") or [])}
-    for x in new.get("todas") or []:                     # v11: otra faccion en retirada = hueco para nosotros
-        if x["n"] != FAC and "Retreat" in (x.get("act") or []) + (x.get("pend") or []) and x["n"] not in o_ret and new.get("src") == "EDDN":
-            discord(f"🏃 **{sysname}**: **{x['n']}** en retirada ({x['inf']:.1f} %) · si sale, queda hueco".replace(".", ","))
+    # v11: otra faccion en retirada = hueco para nosotros; v12.11: solo cuenta por debajo del 2,5 % (con más, la retirada se cancela)
+    en_ret = lambda x: "Retreat" in (x.get("act") or []) + (x.get("pend") or []) and (x.get("inf") or 0) < 2.5
+    o_ret = {x.get("n") for x in old.get("todas") or [] if en_ret(x)}
+    n_ret = {x.get("n") for x in new.get("todas") or [] if en_ret(x)}
+    for x in new.get("todas") or []:
+        if x["n"] != FAC and x["n"] in n_ret and x["n"] not in o_ret and new.get("src") == "EDDN":
+            discord(f"🏃 **{sysname}**: **{x['n']}** en retirada ({x['inf']:.1f} %) · si sigue por debajo del 2,5 % unos 5 días, sale y queda hueco".replace(".", ","))
+        elif (x["n"] != FAC and x["n"] in o_ret and x["n"] not in n_ret and new.get("src") == "EDDN"
+              and "Retreat" in (x.get("act") or []) + (x.get("pend") or [])):
+            discord(f"✅ **{sysname}**: **{x['n']}** sube al {x['inf']:.1f} %: su retirada se cancela y se queda".replace(".", ","))
     fo, fn = old.get("fel"), new.get("fel")              # v11: felicidad de CDSN
     if fo and fn and fn >= 3 > fo:
         discord(f"😟 **{sysname}**: la población de **{FAC}** está {FEL_ES.get(fn, fn).lower()} (antes {FEL_ES.get(fo, fo).lower()})")
@@ -503,7 +510,7 @@ def resumen():
         S = [dict(v) for v in DB["sistemas"].values() if v.get("inf") and not v.get("fuera")]
         ay = DB.get("resumen_ayer") or {}
         A = {k: dict(v) for k, v in (DB.get("vec_av") or {}).items()}
-        RET = sorted({(x["n"], n) for n, v in (DB.get("vecinos") or {}).items() for x in v.get("ret") or []})
+        RET = sorted({(x["n"], n) for n, v in (DB.get("vecinos") or {}).items() for x in v.get("ret") or [] if (x.get("inf") or 0) < 2.5})
     nc, ns = sum(1 for v in S if v.get("ctrl")), len(S)
     dif = lambda a, b: f" ({'+' if a - b > 0 else ''}{a - b} desde ayer)" if b is not None and a != b else ""
     L = [f"📊 **Resumen del día** · **{FAC}** · {nc} controlados{dif(nc, ay.get('ctrl'))} · {ns} sistemas{dif(ns, ay.get('n'))}"]
@@ -1177,7 +1184,8 @@ def vecinos(sname, m, t, propio=False):
     exp = [{"n": x["Name"], "inf": round((x.get("Influence") or 0) * 100, 1), "est": est(x, "Expansion")}
            for x in facs if x.get("Name") and x["Name"] != FAC and est(x, "Expansion")]
     ret = [{"n": x["Name"], "inf": round((x.get("Influence") or 0) * 100, 1), "est": est(x, "Retreat")}
-           for x in facs if x.get("Name") and x["Name"] != FAC and est(x, "Retreat")]
+           for x in facs if x.get("Name") and x["Name"] != FAC and est(x, "Retreat")
+           and (x.get("Influence") or 0) * 100 < 2.5]                 # v12.11: por encima del 2,5 % la retirada se cancela
     msgs = []
     with lock:
         V = DB.setdefault("vecinos", {})
