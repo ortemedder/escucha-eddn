@@ -46,6 +46,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `thargoides` | Sistemas a menos de 20 al con thargoides: estado, progreso, puertos, `junto`, `ly` | v7 |
 | `expansion` | Candidatos para expandirse (sin CDSN, menos de 7 facciones): `ly`, `junto`, `nfac`, `pob`, `ctrl_n` | v8 |
 | `codice` | Últimas 30 entradas del códice cerca | v8 |
+| **`raxxla`** | **v12.14: ¿Dónde está RAXXLA? (La Crónica, en honor a MK1 EL PADRINO).** En toda la galaxia, sin distinguir mayúsculas: raxxla, dark wheel, omphalos, soontill. `{n: total desde el inicio, sem: últimos 7 días, lista: [50 más recientes: {id, t, tipo (portanaves/señal/codice/estacion/cuerpo), nombre, sys, pos [x,y,z], pal}], dias: {AAAA-MM-DD: cuántas}}`. Mismo nombre en el mismo sistema: una vez al día. Si es códice, estación o cuerpo: aviso 🔴 a Discord y noticia en la sección `raxxla` | **v12.14** |
 | `ataques.act` | Posibles ataques en curso: `ini`, `v` pilotos, `m` media, `antes`/`min`/`inf` influencia, `quien` (v10) | v9 |
 | `ataques.hist` | Últimos 30 posibles ataques terminados: lo de arriba + `fin`, `dif`, `res` (recuperada/perdida) | v9 |
 | **`conflictos_hist`** | **Últimos 50 conflictos terminados** (ver punto 4) | **v10** |
