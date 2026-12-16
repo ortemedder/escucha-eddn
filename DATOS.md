@@ -54,6 +54,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | **`noticias`** | **Los 300 últimos avisos (los mismos de Discord), para La Crónica de Sion de la web:** `[hora, texto, sección, urgente 0/1, sistema]` y, si la noticia tiene varias líneas (resumen diario), un 6.º campo con el resto. Secciones: cronica, conflictos, expansion (lo nuestro y 🛬 facciones que llegan a nuestros sistemas), vecindario (🛸 expansiones de otras facciones, solo en la web, v11.8), obras, estaciones, poblacion, actividad, thargoides, resumen, escucha, otras | **v11.6 / v11.8** |
 | **`fija`**, **`hemeroteca`** | Noticia fija que escribe el almirante en `noticia_fija.txt` (cdsn-datos): `fija` = `{n: [[titular, texto]...], desde}`; `hemeroteca` = las 100 últimas que se quitaron o cambiaron: `{tit, txt, desde, hasta}`, la más nueva primero | **v11.7** |
 | `vec_av` | **v11.8: expansiones de otras facciones ya publicadas en La Crónica, una por facción:** `{"Facción": {ini, ult, orig: [sistemas donde se vio], obj: {sistema nuestro: al}}}`. Se borra al ver la facción sin expansión (noticia "terminó su expansión") o tras 10 días sin noticias | **v11.8** |
+| **`por_visitar`** | **v12.12: sistemas sin datos desde hace más de `visitar_h` horas (84 h, como el DATO OBSOLETO de la web), por importancia: bastiones de nivel 1, nivel 2… (`imprescindibles.txt`) después los sistemas cuyo arquitecto es miembro de CDSN (`arquitectos.txt` + `miembros.txt` de cdsn-web) y al final los históricos (`heredado *`: nuestros antes de los arquitectos).** `[sistema, nivel (0 = no es bastión), horas sin datos (null = nunca), CMDR arquitecto o "", histórico 1/0]`. Dentro de cada grupo, el que más lleva sin datos primero. Se recalcula cada 5 min; las listas se leen cada 6 h | **v12.12** |
 | `resumen_ayer` | v11.8: controlados y sistemas del último resumen diario, para el "desde ayer" | **v11.8** |
 | `vecinos` | **Expansiones y retiradas de otras facciones** en nuestros sistemas y a menos de 30 al (ver punto 7) | **v11** |
 
@@ -68,6 +69,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `inf` | Influencia de CDSN |
 | `prev`, `prev_t` | Influencia anterior (la última distinta) y su hora |
 | `hinf` | Histórico: `[hora, influencia]`, últimos **60** cambios (v11.3; antes 14) |
+| **`sem`** | **v12.12: puntos que ha subido (+) o bajado (−) nuestra influencia en 7 días**, sacado de `hinf`; `null` si no hay datos de hace una semana | **v12.12** |
 | `ctrl`, `ctrl_n` | Si CDSN controla el sistema y quién lo controla |
 | `estado`, `activos`, `pendientes`, `recuperando` | Estados de CDSN (en inglés: War, Election, Expansion, Retreat...) |
 | `segunda`, `segunda_inf` | Segunda facción e influencia |
