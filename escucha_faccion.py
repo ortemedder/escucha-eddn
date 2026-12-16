@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.11"               # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
+VERSION = "v12.12"               # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2... y luego los de arquitecto de CDSN) y línea en el resumen
+                                 # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
                                  # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
                                  # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
                                  # v12.8: tick_prox = tick de la galaxia + 24 h (la prevision por sistemas lo adelantaba)
@@ -48,7 +49,8 @@ CFG = {"faccion": "Caballeros de Sion", "puerto": 8090, "edsm_horas": 6, "github
        "github_min": 15, "resumen_hora": 21, "expansion_ly": 20, "vecinos_ly": 30,
        "relleno_dia": 3, "relleno_hora": 7, "relleno_min": 10, "relleno_atras": 8, "relleno_utc": True,
        "relleno_atraques": True, "relleno_senales": True,
-       "diario_hora": 6, "diario_min": 30, "diario_atras": 2}   # v12.5: relleno diario a las 6:30 (hora de la Orange Pi), ultimos 2 dias; diario_hora -1 = nunca   # v12.3: relleno los jueves (0 lunes .. 6 domingo; -1 nunca) a las 7:10 UTC (mantenimiento), ultimos 8 dias
+       "diario_hora": 6, "diario_min": 30, "diario_atras": 2,
+       "visitar_h": 84, "web_github": "ortemedder/cdsn-web"}   # v12.12: horas sin datos para "por visitar" (84 h = DATO OBSOLETO de la web)   # v12.5: relleno diario a las 6:30 (hora de la Orange Pi), ultimos 2 dias; diario_hora -1 = nunca   # v12.3: relleno los jueves (0 lunes .. 6 domingo; -1 nunca) a las 7:10 UTC (mantenimiento), ultimos 8 dias
 try:
     with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         CFG.update(json.load(f))
@@ -543,6 +545,11 @@ def resumen():
         L.append(f"🔭 Vecindario: {len(A)} {'facción' if len(A) == 1 else 'facciones'} en expansión cerca · " + "; ".join(
             f"{n} (puede llegar a {', '.join(o for o, _ in sorted(a['obj'].items(), key=lambda x: x[1])[:3])})" for n, a in sorted(A.items())[:8])
             + (f" y {len(A) - 8} más" if len(A) > 8 else ""))
+    PV = DB.get("por_visitar") or []                     # v12.12
+    if PV:
+        n1 = sum(1 for x in PV if x[1] == 1); n2 = sum(1 for x in PV if x[1] > 1); nc_ = sum(1 for x in PV if not x[1])
+        L.append(f"🧭 Por visitar (más de {CFG['visitar_h']} h sin datos): " + " · ".join(t_ for t_ in (f"◆ {n1}" if n1 else "", f"◇ {n2}" if n2 else "", f"👤 {nc_}" if nc_ else "") if t_)
+                 + " → " + ", ".join(x[0] for x in PV[:5]) + (f" y {len(PV) - 5} más" if len(PV) > 5 else ""))
     if RET:
         L.append("🏃 Retiradas cerca: " + ", ".join(f"{f} en {n}" for f, n in RET[:6]) + (f" y {len(RET) - 6} más" if len(RET) > 6 else ""))
     with lock:
@@ -1879,6 +1886,69 @@ def fija_loop():
             log("Noticia fija:", e)
         time.sleep(900)
 
+# ---------- v12.12: sistemas por visitar ----------
+# Prioridad (la misma que la web): bastiones de imprescindibles.txt por nivel (1, 2...) y despues los sistemas
+# cuyo arquitecto (arquitectos.txt) es miembro de CDSN (miembros.txt de cdsn-web). Solo leer: nunca se tocan esos archivos.
+PRIO = {"imp": {}, "cmdr": {}, "t": 0}
+
+def _raw(repo, nom):
+    req = urllib.request.Request(f"https://raw.githubusercontent.com/{repo}/main/{nom}", headers={"User-Agent": "PanelEliteRPi-escucha/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+def prio_carga():
+    imp, nv = {}, 1
+    for l in _raw(CFG["github"], "imprescindibles.txt").split("\n"):
+        x = l.strip()
+        if not x or x.startswith("#"):
+            continue
+        m = _re.match(r"^\[\s*nivel\s*(\d+)\s*\]$", x, _re.I)
+        if m:
+            nv = int(m.group(1)); continue
+        imp[x.lower()] = nv
+    miem = {l.strip().lower(): l.strip() for l in _raw(CFG["web_github"], "miembros.txt").split("\n") if l.strip() and not l.strip().startswith("#")}
+    cmdr = {}
+    for l in _raw(CFG["github"], "arquitectos.txt").split("\n"):
+        if l.strip().startswith("#") or "=" not in l:
+            continue
+        n, a = l.split("=", 1)
+        a = a.strip()
+        if a.lower().strip() in miem:
+            cmdr[n.strip().lower()] = miem[a.lower().strip()]
+    if imp or cmdr:
+        PRIO.update(imp=imp, cmdr=cmdr, t=time.time())
+    return len(imp), len(cmdr)
+
+def por_visitar():
+    """Lista [sistema, nivel de bastion (0 si no es), horas sin datos (None = nunca), CMDR arquitecto de CDSN o ""]."""
+    ahora, lim = time.time(), CFG["visitar_h"] * 3600
+    out = []
+    for n, v in DB["sistemas"].items():
+        if v.get("fuera"):
+            continue
+        s_ = v.get("sys") or n
+        nv, c = PRIO["imp"].get(s_.lower(), 0), PRIO["cmdr"].get(s_.lower(), "")
+        if not nv and not c:
+            continue
+        t = v.get("t") or 0
+        if t and ahora - t < lim:
+            continue
+        out.append([s_, nv, int((ahora - t) / 3600) if t else None, c])
+    out.sort(key=lambda x: (x[1] or 99, -(x[2] if x[2] is not None else 10 ** 6)))
+    return out
+
+def visita_loop():
+    time.sleep(30)
+    while True:
+        try:
+            a, b = prio_carga()
+            log(f"Por visitar: {a} bastiones y {b} sistemas de arquitectos de CDSN")
+        except Exception as e:
+            log("Por visitar:", e)
+            time.sleep(600)
+            continue
+        time.sleep(6 * 3600)
+
 # ---------- v11.9: arquitectos.txt ----------
 # El arquitecto no llega por EDDN: el almirante lo escribe a mano en arquitectos.txt (repo cdsn-datos), "Sistema = CMDR".
 # Cada 6 h se añaden AL FINAL los sistemas de CDSN que aun no estan, como "heredado", bajo una linea "# Nuevos dd/mm/aaaa".
@@ -2069,6 +2139,8 @@ def saver_loop():
                     if not v.get("exp") and not v.get("ret"):
                         vz_.pop(k, None)
                 tick_unico()                                     # v12.7
+                if PRIO["t"]:
+                    DB["por_visitar"] = por_visitar()            # v12.12
                 ez_ = DB.get("expansion") or {}                  # v8: candidatos sin noticias en 14 dias
                 for k in [k for k, v in ez_.items() if time.time() - (v.get("t") or 0) > 14 * 86400]:
                     ez_.pop(k, None)
@@ -2085,6 +2157,6 @@ def saver_loop():
 if __name__ == "__main__":
     load()
     log(f"Escucha EDDN {VERSION} · escuchando a '{FAC}' · {len(DB['sistemas'])} sistemas conocidos · puerto {CFG['puerto']}")
-    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop):
+    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop, visita_loop):
         threading.Thread(target=fn, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", CFG["puerto"]), H).serve_forever()
