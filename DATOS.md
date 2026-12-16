@@ -69,6 +69,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `inf` | Influencia de CDSN |
 | `prev`, `prev_t` | Influencia anterior (la última distinta) y su hora |
 | `hinf` | Histórico: `[hora, influencia]`, últimos **60** cambios (v11.3; antes 14) |
+| **`sem`** | **v12.12: puntos que ha subido (+) o bajado (−) nuestra influencia en 7 días**, sacado de `hinf`; `null` si no hay datos de hace una semana | **v12.12** |
 | `ctrl`, `ctrl_n` | Si CDSN controla el sistema y quién lo controla |
 | `estado`, `activos`, `pendientes`, `recuperando` | Estados de CDSN (en inglés: War, Election, Expansion, Retreat...) |
 | `segunda`, `segunda_inf` | Segunda facción e influencia |

@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.12"               # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
+VERSION = "v12.12"               # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
+                                 # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
                                  # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
                                  # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
                                  # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
@@ -50,7 +51,7 @@ CFG = {"faccion": "Caballeros de Sion", "puerto": 8090, "edsm_horas": 6, "github
        "relleno_dia": 3, "relleno_hora": 7, "relleno_min": 10, "relleno_atras": 8, "relleno_utc": True,
        "relleno_atraques": True, "relleno_senales": True,
        "diario_hora": 6, "diario_min": 30, "diario_atras": 2,
-       "visitar_h": 84, "web_github": "ortemedder/cdsn-web"}   # v12.12: horas sin datos para "por visitar" (84 h = DATO OBSOLETO de la web)   # v12.5: relleno diario a las 6:30 (hora de la Orange Pi), ultimos 2 dias; diario_hora -1 = nunca   # v12.3: relleno los jueves (0 lunes .. 6 domingo; -1 nunca) a las 7:10 UTC (mantenimiento), ultimos 8 dias
+       "visitar_h": 84, "web_github": "ortemedder/cdsn-web", "riesgo_ventaja": 7}   # v12.12: horas sin datos para "por visitar" (84 h = DATO OBSOLETO de la web)   # v12.5: relleno diario a las 6:30 (hora de la Orange Pi), ultimos 2 dias; diario_hora -1 = nunca   # v12.3: relleno los jueves (0 lunes .. 6 domingo; -1 nunca) a las 7:10 UTC (mantenimiento), ultimos 8 dias
 try:
     with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         CFG.update(json.load(f))
@@ -188,6 +189,7 @@ def update(sysname, t, facs, ctrl_name, src, conflicts=(), extra=None):
         if not h or abs(h[-1][1] - inf) >= 0.01:
             h.append([int(t), inf])
         new["hinf"] = h[-60:]                            # v11.3: 60 cambios (antes 14)
+        new["sem"] = sem7(new["hinf"], inf, t)           # v12.12: cambio de influencia en 7 dias
         # rivales (v8): ticks seguidos que sube cada faccion del sistema
         rach = dict((old or {}).get("rach") or {})
         o_inf = {x.get("n"): x.get("inf") or 0 for x in (old or {}).get("todas") or []}
@@ -474,7 +476,7 @@ def avisos(sysname, old, new):
         return
     gap_o = old["inf"] - (old.get("segunda_inf") or 0)
     gap_n = new["inf"] - (new.get("segunda_inf") or 0)
-    if new.get("ctrl") and gap_n < 5 <= gap_o:
+    if new.get("ctrl") and gap_n < CFG["riesgo_ventaja"] <= gap_o:   # v12.12: 7 puntos (antes 5)
         discord(f"🔻 **{sysname}**: ventaja de solo {gap_n:.1f} puntos sobre {new.get('segunda')}".replace(".", ","))
     if old.get("conflictos") and not new.get("conflictos"):
         c = old["conflictos"][0]
@@ -505,6 +507,12 @@ def avisos(sysname, old, new):
             if st_ in ("Retreat", "Expansion", "War", "CivilWar", "Election"):
                 discord(f"{'🚨' if st_ == 'Retreat' else '📣'} **{sysname}**: {ES.get(st_, st_)} {lab}")
 
+def sem7(h, inf, t=None):
+    """v12.12: puntos que ha cambiado la influencia en 7 dias (None si no hay datos de hace una semana)."""
+    lim = (t or time.time()) - 7 * 86400
+    base = [x[1] for x in h or [] if x[0] <= lim]
+    return round(inf - base[-1], 2) if base and inf is not None else None
+
 def resumen():
     """v11.8: resumen del dia, corto (antes era la lista de todos los sistemas)."""
     f1 = lambda x: f"{x:.1f}".replace(".", ",")
@@ -522,6 +530,11 @@ def resumen():
         L.append("▲ Suben: " + " · ".join(f"{n} +{f1(d)}" for d, n in tr[:3] if d > 0))
     if tr and tr[-1][0] < 0:
         L.append("▼ Bajan: " + " · ".join(f"{n} {f1(d)}" for d, n in sorted(tr)[:3] if d < 0))
+    sm = sorted([(x, v["sys"]) for v in S for x in [sem7(v.get("hinf"), v["inf"])] if x is not None and abs(x) >= 0.1], reverse=True)   # v12.12
+    if sm and sm[0][0] > 0:
+        L.append("📈 En 7 días suben: " + " · ".join(f"{n} +{f1(d)}" for d, n in sm[:5] if d > 0))
+    if sm and sm[-1][0] < 0:
+        L.append("📉 En 7 días bajan: " + " · ".join(f"{n} {f1(d)}" for d, n in sorted(sm)[:5] if d < 0))
     C = []
     for v in S:
         for c in v.get("conflictos") or []:
@@ -532,9 +545,10 @@ def resumen():
                 C.append(f"{v['sys']} ({tipo} contra {c.get('contra')}" + (f", día {c['dia']}/{DIAS_CONF}" if c.get("dia") else "")
                          + f", {c.get('ganados') or 0}-{c.get('perdidos') or 0})")
     L.append("⚔ Conflictos: " + ("; ".join(C) if C else "ninguno"))
-    ven = sorted((v["inf"] - (v.get("segunda_inf") or 0), v["sys"]) for v in S if v.get("ctrl") and v["inf"] - (v.get("segunda_inf") or 0) < 5)
+    rv = CFG["riesgo_ventaja"]
+    ven = sorted((v["inf"] - (v.get("segunda_inf") or 0), v["sys"]) for v in S if v.get("ctrl") and v["inf"] - (v.get("segunda_inf") or 0) < rv)
     if ven:
-        L.append("⚠ Ventaja de menos de 5 puntos: " + ", ".join(f"{n} ({f1(g)})" for g, n in ven[:6]) + (f" y {len(ven) - 6} más" if len(ven) > 6 else ""))
+        L.append(f"⚠ Ventaja de menos de {rv} puntos: " + ", ".join(f"{n} ({f1(g)})" for g, n in ven[:6]) + (f" y {len(ven) - 6} más" if len(ven) > 6 else ""))
     rr = sorted((v["inf"], v["sys"]) for v in S if v["inf"] < 5)
     if rr:
         L.append("🚨 Riesgo de retirada (menos del 5 %): " + ", ".join(f"{n} ({f1(i)} %)" for i, n in rr[:6]) + (f" y {len(rr) - 6} más" if len(rr) > 6 else ""))
