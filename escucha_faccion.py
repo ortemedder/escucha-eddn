@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.12"               # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
+VERSION = "v12.13"               # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
+                                 # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
                                  # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
                                  # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
                                  # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
@@ -478,12 +479,13 @@ def avisos(sysname, old, new):
     gap_n = new["inf"] - (new.get("segunda_inf") or 0)
     if new.get("ctrl") and gap_n < CFG["riesgo_ventaja"] <= gap_o:   # v12.12: 7 puntos (antes 5)
         discord(f"🔻 **{sysname}**: ventaja de solo {gap_n:.1f} puntos sobre {new.get('segunda')}".replace(".", ","))
-    if old.get("conflictos") and not new.get("conflictos"):
-        c = old["conflictos"][0]
+    vivos = lambda v: [c for c in v.get("conflictos") or [] if not c.get("terminado")]   # v12.13
+    if vivos(old) and not new.get("conflictos"):
+        c = vivos(old)[0]
         g_, p_ = c.get("ganados") or 0, c.get("perdidos") or 0
         discord(f"🏁 **{sysname}**: terminó el conflicto contra **{c.get('contra')}** ({g_}-{p_} días, {'GANADO' if g_ > p_ else 'PERDIDO' if p_ > g_ else 'empate'})")
-    if new.get("conflictos") and not old.get("conflictos"):
-        c = new["conflictos"][0]
+    if vivos(new) and not vivos(old):
+        c = vivos(new)[0]
         tipo = {"war": "Guerra", "civilwar": "Guerra civil", "election": "Elecciones"}.get((c.get("tipo") or "").lower(), "Conflicto")
         discord(f"{'✉️' if (c.get('tipo') or '').lower() == 'election' else '⚔️'} **{sysname}**: {tipo} contra **{c.get('contra')}**")
     for r_ in new.get("rivales") or []:                  # v8: rival que sube 3 ticks seguidos
@@ -538,6 +540,8 @@ def resumen():
     C = []
     for v in S:
         for c in v.get("conflictos") or []:
+            if c.get("terminado"):                       # v12.13
+                continue
             tipo = {"war": "guerra", "civilwar": "guerra civil", "election": "elecciones"}.get((c.get("tipo") or "").lower(), "conflicto")
             if c.get("estado") == "pending":
                 C.append(f"{v['sys']} ({tipo} pendiente contra {c.get('contra')})")
@@ -591,7 +595,7 @@ def orden_sistemas(S):
         if v.get("fuera") or v.get("inf") is None:
             return (3, 0)
         est = set(v.get("activos") or []) | set(v.get("pendientes") or [])
-        grave = bool(v.get("conflictos")) or bool(est & _GRAVES) or n in at or (v.get("inf") or 0) < 5
+        grave = any(not c.get("terminado") for c in v.get("conflictos") or []) or bool(est & _GRAVES) or n in at or (v.get("inf") or 0) < 5
         return (0 if grave else 1 if v.get("ctrl") else 2, -(v.get("inf") or 0))
     return dict(sorted(S.items(), key=prio))
 
@@ -1569,6 +1573,14 @@ def conf_track(sysname, old, new, t, src):
         s_ = seg.setdefault(r_, {"tipo": c.get("tipo"), "ini": None, "pend": None, "exacto": False, "dia": 0,
                                  "res": [], "ref": [0, 0], "tick": None, "eval": None, "fase": None})
         g, p = c.get("ganados") or 0, c.get("perdidos") or 0
+        if c.get("estado") in ("active", "pending") and s_.get("cerrado"):   # v12.13: otro conflicto nuevo contra el mismo rival
+            s_ = seg[r_] = {"tipo": c.get("tipo"), "ini": None, "pend": None, "exacto": False, "dia": 0,
+                            "res": [], "ref": [0, 0], "tick": None, "eval": None, "fase": None}
+        if c.get("estado") not in ("active", "pending"):  # v12.13: estado "" = terminado (marcador final)
+            m_ = conf_fin(sysname, old, new, c, s_, r_, g, p, t, src)
+            if m_:
+                msgs.append(m_)
+            continue
         if src == "EDDN" and c.get("estado") == "pending":
             s_["pend"] = s_.get("pend") or int(t)
         elif src == "EDDN" and c.get("estado") == "active":
@@ -1603,7 +1615,7 @@ def conf_track(sysname, old, new, t, src):
     if src == "EDDN":
         for r_ in [r_ for r_ in seg if r_ not in hoy]:   # conflicto terminado (o pendiente que no llego a empezar)
             s_ = seg.pop(r_)
-            if not s_.get("ini"):
+            if not s_.get("ini") or s_.get("cerrado"):    # v12.13: ya pasó al historial al verlo terminado
                 continue
             g, p = s_.get("g") or 0, s_.get("p") or 0
             res = "ganado" if g > p else "perdido" if p > g else "desconocido" if g == 3 or (s_.get("dia") or 0) >= DIAS_CONF else "empate"
@@ -1616,13 +1628,49 @@ def conf_track(sysname, old, new, t, src):
     new["cseg"] = seg
     return msgs
 
+def res_fin(g, p):
+    """v12.13: resultado de un conflicto terminado con su marcador final (4 dias gana; si nadie llega, el que tenga mas)."""
+    return "victoria" if g >= 4 or (p < 4 and g > p) else "derrota" if p >= 4 or p > g else "empate"
+
+def conf_fin(sysname, old, new, c, s_, r_, g, p, t, src):
+    """v12.13: EDDN da el conflicto con estado "" (terminado). Lo marca, lo pasa al historial una vez y devuelve el aviso."""
+    fase = res_fin(g, p)
+    if s_.get("cerrado"):                                 # ya visto: se repite lo guardado (EDSM o datos repetidos)
+        fin = s_.get("fin") or int(t)
+    else:
+        fin = int(t)
+    dias = s_.get("dia") or min(DIAS_CONF, max(1, g + p))
+    c.update({"terminado": True, "fase": fase, "fin": fin, "dia": dias, "dia_exacto": bool(s_.get("exacto")),
+              "desde": s_.get("ini") or s_.get("pend"), "juego": "", "res": s_.get("res") or [], "res_desde": s_.get("res0") or 1})
+    if s_.get("cerrado") or src != "EDDN":
+        return None
+    H = DB.setdefault("conflictos_hist", [])
+    if any(h.get("sys") == sysname and h.get("contra") == r_ and h.get("fin_visto") and fin - (h.get("fin") or 0) < 8 * 86400 for h in H):
+        s_.update({"cerrado": True, "fin": fin, "fase": fase})   # ya estaba en el historial (p. ej. tras reiniciar)
+        return None
+    seguido = bool(s_.get("ini"))
+    H.insert(0, {"sys": sysname, "contra": r_, "tipo": c.get("tipo"), "ini": s_.get("ini") or fin - dias * 86400, "fin": fin,
+                 "dias": dias, "dia_exacto": bool(s_.get("exacto")), "g": g, "p": p,
+                 "res": {"victoria": "ganado", "derrota": "perdido"}.get(fase, "empate"), "res_dias": s_.get("res") or [],
+                 "res_desde": s_.get("res0") or 1, "en_juego": c.get("en_juego") or s_.get("mio") or "",
+                 "en_juego_rival": c.get("en_juego_rival") or s_.get("suyo") or "", "ctrl": bool((old or {}).get("ctrl")),
+                 "inf_antes": (old or {}).get("inf"), "inf_despues": new.get("inf"),
+                 "fase": fase, "fin_visto": True, "seguido": seguido})
+    del H[50:]
+    s_.update({"cerrado": True, "fin": fin, "fase": fase, "tipo": c.get("tipo"), "g": g, "p": p})
+    tipo = {"war": "la guerra", "civilwar": "la guerra civil", "election": "las elecciones"}.get((c.get("tipo") or "").lower(), "el conflicto")
+    lab = {"victoria": "VICTORIA", "derrota": "DERROTA", "empate": "EMPATE"}[fase]
+    ej = (f" · ganamos: {c.get('en_juego_rival')}" if fase == "victoria" and c.get("en_juego_rival")
+          else f" · perdemos: {c.get('en_juego')}" if fase == "derrota" and c.get("en_juego") else "")
+    return f"🏁 **{sysname}**: terminó {tipo} contra **{r_}** · {g}-{p} · **{lab}**{ej}"
+
 def conf_tick(tg):
     """Tick global nuevo: los conflictos activos pasan al dia siguiente."""
     with lock:
         for n, v in DB["sistemas"].items():
             seg = v.get("cseg") or {}
             for r_, s_ in seg.items():
-                if not s_.get("ini") or s_.get("tick") == tg:
+                if not s_.get("ini") or s_.get("tick") == tg or s_.get("cerrado"):   # v12.13: los terminados no pasan de dia
                     continue
                 if tg <= s_["ini"] - 6 * 3600 or (s_.get("tick") and tg < s_["tick"]):
                     continue                              # tick viejo
