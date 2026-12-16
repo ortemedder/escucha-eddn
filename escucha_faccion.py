@@ -4,7 +4,7 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.12"               # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2... y luego los de arquitecto de CDSN) y línea en el resumen
+VERSION = "v12.12"               # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
                                  # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
                                  # v12.10: mercados con 12 productos (antes 5) en «vende» y «barato»: más rutas comerciales
                                  # v12.9: copia de seguridad diaria de config.json y sistemas.txt en cdsn-datos/respaldo (nunca las claves)
@@ -547,9 +547,9 @@ def resumen():
             + (f" y {len(A) - 8} más" if len(A) > 8 else ""))
     PV = DB.get("por_visitar") or []                     # v12.12
     if PV:
-        n1 = sum(1 for x in PV if x[1] == 1); n2 = sum(1 for x in PV if x[1] > 1); nc_ = sum(1 for x in PV if not x[1])
-        L.append(f"🧭 Por visitar (más de {CFG['visitar_h']} h sin datos): " + " · ".join(t_ for t_ in (f"◆ {n1}" if n1 else "", f"◇ {n2}" if n2 else "", f"👤 {nc_}" if nc_ else "") if t_)
-                 + " → " + ", ".join(x[0] for x in PV[:5]) + (f" y {len(PV) - 5} más" if len(PV) > 5 else ""))
+        n1 = sum(1 for x in PV if x[1] == 1); n2 = sum(1 for x in PV if x[1] > 1); nc_ = sum(1 for x in PV if not x[1] and x[3]); nh_ = sum(1 for x in PV if not x[1] and not x[3])
+        L.append(f"🧭 Por visitar (más de {CFG['visitar_h']} h sin datos): " + " · ".join(t_ for t_ in (f"◆ {n1}" if n1 else "", f"◇ {n2}" if n2 else "", f"👤 {nc_}" if nc_ else "", f"🏛 {nh_}" if nh_ else "") if t_)
+                 + " → " + ", ".join(x[0] for x in PV[:5]) + (f" y {len(PV) - 5} más" if len(PV) > 5 else ""))   # los historicos van al final
     if RET:
         L.append("🏃 Retiradas cerca: " + ", ".join(f"{f} en {n}" for f, n in RET[:6]) + (f" y {len(RET) - 6} más" if len(RET) > 6 else ""))
     with lock:
@@ -1889,7 +1889,7 @@ def fija_loop():
 # ---------- v12.12: sistemas por visitar ----------
 # Prioridad (la misma que la web): bastiones de imprescindibles.txt por nivel (1, 2...) y despues los sistemas
 # cuyo arquitecto (arquitectos.txt) es miembro de CDSN (miembros.txt de cdsn-web). Solo leer: nunca se tocan esos archivos.
-PRIO = {"imp": {}, "cmdr": {}, "t": 0}
+PRIO = {"imp": {}, "cmdr": {}, "hist": set(), "t": 0}   # hist: "heredado *" = nuestros antes de los arquitectos (poca importancia, al final)
 
 def _raw(repo, nom):
     req = urllib.request.Request(f"https://raw.githubusercontent.com/{repo}/main/{nom}", headers={"User-Agent": "PanelEliteRPi-escucha/1.0"})
@@ -1907,20 +1907,22 @@ def prio_carga():
             nv = int(m.group(1)); continue
         imp[x.lower()] = nv
     miem = {l.strip().lower(): l.strip() for l in _raw(CFG["web_github"], "miembros.txt").split("\n") if l.strip() and not l.strip().startswith("#")}
-    cmdr = {}
+    cmdr, hist = {}, set()
     for l in _raw(CFG["github"], "arquitectos.txt").split("\n"):
         if l.strip().startswith("#") or "=" not in l:
             continue
         n, a = l.split("=", 1)
         a = a.strip()
+        if _re.match(r"^heredad\w*\s*\*", a, _re.I):
+            hist.add(n.strip().lower())
         if a.lower().strip() in miem:
             cmdr[n.strip().lower()] = miem[a.lower().strip()]
     if imp or cmdr:
-        PRIO.update(imp=imp, cmdr=cmdr, t=time.time())
-    return len(imp), len(cmdr)
+        PRIO.update(imp=imp, cmdr=cmdr, hist=hist, t=time.time())
+    return len(imp), len(cmdr), len(hist)
 
 def por_visitar():
-    """Lista [sistema, nivel de bastion (0 si no es), horas sin datos (None = nunca), CMDR arquitecto de CDSN o ""]."""
+    """Lista [sistema, nivel de bastion (0 si no es), horas sin datos (None = nunca), CMDR arquitecto de CDSN o "", historico 1/0]."""
     ahora, lim = time.time(), CFG["visitar_h"] * 3600
     out = []
     for n, v in DB["sistemas"].items():
@@ -1928,21 +1930,22 @@ def por_visitar():
             continue
         s_ = v.get("sys") or n
         nv, c = PRIO["imp"].get(s_.lower(), 0), PRIO["cmdr"].get(s_.lower(), "")
-        if not nv and not c:
+        h = 1 if s_.lower() in PRIO["hist"] else 0
+        if not nv and not c and not h:
             continue
         t = v.get("t") or 0
         if t and ahora - t < lim:
             continue
-        out.append([s_, nv, int((ahora - t) / 3600) if t else None, c])
-    out.sort(key=lambda x: (x[1] or 99, -(x[2] if x[2] is not None else 10 ** 6)))
+        out.append([s_, nv, int((ahora - t) / 3600) if t else None, c, h])
+    out.sort(key=lambda x: (x[1] or (100 if x[3] else 200), -(x[2] if x[2] is not None else 10 ** 6)))
     return out
 
 def visita_loop():
     time.sleep(30)
     while True:
         try:
-            a, b = prio_carga()
-            log(f"Por visitar: {a} bastiones y {b} sistemas de arquitectos de CDSN")
+            a, b, c = prio_carga()
+            log(f"Por visitar: {a} bastiones, {b} sistemas de arquitectos de CDSN y {c} históricos")
         except Exception as e:
             log("Por visitar:", e)
             time.sleep(600)
