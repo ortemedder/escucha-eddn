@@ -82,7 +82,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | Campo | Qué es | Desde |
 |---|---|---|
 | `tipo` | `war`, `civilwar` o `election` | v1 |
-| `estado` | `pending` (empieza en el próximo tick) o `active` | v1 |
+| `estado` | `pending` (empieza en el próximo tick), `active` o `""` (terminado: marcador final) | v1 |
 | `contra` | Facción rival | v1 |
 | `ganados`, `perdidos` | Días ganados por CDSN y por el rival (gana quien llegue a 4) | v1 |
 | `en_juego`, `en_juego_rival` | Lo que perdemos si perdemos / lo que ganamos si ganamos (estación o activo) | v10 |
@@ -92,6 +92,8 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `fase` | `pendiente`, `defensa`, `a_un_dia`, `victoria`, `disputado`, `igualado`, `decisivo`, `derrota`, `sin_remedio` | v10 |
 | `juego` | Qué se juega hoy: "GANAR = victoria · PERDER = empate" | v10 |
 | `res`, `res_desde` | Resultado de cada día: `G` ganado, `P` perdido, `=` sin resultado, `?` sin datos; `res_desde` = día del primero | v10 |
+| **`terminado`** | **`true` si EDDN lo da con estado `""`. Entonces `fase` es el resultado final: `victoria`, `derrota` o `empate`; `juego` queda vacío** | **v12.13** |
+| **`fin`** | **Hora en que el escucha lo vio terminado (solo si `terminado`)** | **v12.13** |
 
 Reglas de las fases (las mismas en el escucha, el radar y la web; 7 días como mucho; si nadie llega a 4, gana quien tenga más):
 - `victoria`: el rival ya no puede alcanzarnos. `sin_remedio`: nosotros ya no podemos alcanzarle.
@@ -156,6 +158,7 @@ Uno por conflicto terminado, el más reciente primero (50 como mucho):
 `sys`, `contra`, `tipo`, `ini`, `fin`, `dias`, `dia_exacto`, `g`, `p` (marcador antes del último día),
 `res` (`ganado`, `perdido`, `empate` o `desconocido` si iba 3-3 o era el día 7 empatado), `res_dias`, `res_desde`,
 `en_juego`, `en_juego_rival`, `ctrl` (si lo controlábamos), `inf_antes`, `inf_despues`.
+**v12.13:** si EDDN lo da terminado (estado `""`), entra con el marcador final y el resultado por las reglas (4 días gana; 7 como mucho; si nadie llega a 4, gana quien tenga más), aunque no se viera el último día. Campos nuevos: `fase` (`victoria`, `derrota`, `empate`), `fin_visto` (`true`) y `seguido` (`false` si el escucha no lo vio activo: `ini` es entonces una estimación = `fin` − `dias`). En esos, `g`-`p` es el marcador final, no el de antes del último día.
 
 ## 5. Rivales vigilados (`rivales`, v10)
 `rivales["Facción"]`: `veces` (cuántas veces nos ha hecho daño), `sis` (sistemas, 10 como mucho), `motivo`
