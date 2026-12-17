@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.14"               # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
+VERSION = "v12.14.1"             # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
+                                 # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
                                  # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
                                  # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
                                  # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
@@ -1144,10 +1145,10 @@ def codice(m, t):
 # ---------- v12.14: ¿Dónde está RAXXLA? (La Crónica, en honor a MK1 EL PADRINO) ----------
 # En toda la galaxia, sin distinguir mayusculas: raxxla, dark wheel, omphalos, soontill.
 # DB["raxxla"] = {n: total desde el inicio, sem: ultimos 7 dias, lista: [50 mas recientes], dias: {AAAA-MM-DD: cuantas}}
-# Un mismo nombre en el mismo sistema cuenta una vez al dia. Codice, estacion y cuerpo (nombre del juego): aviso 🔴.
+# Un mismo nombre en el mismo sistema cuenta una vez al dia. Codice y cuerpo (nombre del juego): aviso 🔴 (v12.14.1: estaciones no).
 RAX_B = _re.compile(rb"raxxla|dark[ _]?wheel|omphalos|soontill", _re.I)
 RAX_RE = _re.compile(r"raxxla|dark[ _]?wheel|omphalos|soontill", _re.I)
-RAX_JUEGO = {"codice": "entrada del códice", "estacion": "estación", "cuerpo": "cuerpo"}
+RAX_JUEGO = {"codice": "entrada del códice", "cuerpo": "cuerpo"}   # v12.14.1: sin estaciones (nombre del arquitecto)
 _rax_vistos = {}                                         # (sistema, nombre, dia) ya contados
 
 def _rax_cand(m, sch):
