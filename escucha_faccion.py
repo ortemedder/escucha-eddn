@@ -369,7 +369,8 @@ def servidor_uno():
         with urllib.request.urlopen(req, timeout=8) as r:   # timeout corto: la web de Frontier no frena nada
             j = json.loads(r.read(20000).decode("utf-8", "replace"))
         status = str(j.get("status") or "").strip()
-        st, msg = ("ok" if status.upper() == "OK" else "mant"), str(j.get("message") or status)[:300]
+        ok_ = status.lower() == "good" or str(j.get("code")) == "1"   # funcionando: {"status": "Good", "message": "", "code": 1}
+        st, msg = ("ok" if ok_ else "mant"), str(j.get("message") or ("" if ok_ else status))[:300]
         SRV_FALLOS[0] = 0
     except Exception as e:
         if SRV_FALLOS[0] == 0:
