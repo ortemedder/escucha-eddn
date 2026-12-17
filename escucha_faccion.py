@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.14.1"             # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
+VERSION = "v12.15"               # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
+                                 # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
                                  # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
                                  # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
                                  # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
@@ -79,7 +80,7 @@ def load():
             if j.get("tick_global"): DB["tick_global"] = j["tick_global"]
             if (j.get("eddn") or {}).get("ultimo"): DB["eddn"]["ultimo"] = j["eddn"]["ultimo"]   # v11.7.1
             if j.get("thargoides"): DB["thargoides"] = j["thargoides"]
-            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla"):   # v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
+            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla", "servidor"):   # v12.15 / v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
                 if j.get(k_): DB[k_] = j[k_]
     except (OSError, ValueError):
         pass
@@ -349,6 +350,73 @@ def tick_global_loop():                                  # tick de la galaxia (c
             log("Tick global:", e)
         time.sleep(1800)
 
+# ---------- v12.15: estado de los servidores de Frontier ----------
+SRV_URL = "https://ed-server-status.orerve.net/"
+SRV_FALLOS = [0, 0]                                      # fallos seguidos, hora del primero
+
+def _hm(t):
+    return time.strftime("%H:%M", time.localtime(t))
+
+def _dura(seg):
+    m_ = max(0, int(seg // 60))
+    return f"{m_ // 60} h {m_ % 60} min" if m_ >= 60 else f"{m_} min"
+
+def servidor_uno():
+    """Una consulta. Devuelve el aviso que toca mandar (o None)."""
+    now = int(time.time())
+    try:
+        req = urllib.request.Request(SRV_URL, headers={"User-Agent": "PanelEliteRPi-escucha/1.0", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as r:   # timeout corto: la web de Frontier no frena nada
+            j = json.loads(r.read(20000).decode("utf-8", "replace"))
+        status = str(j.get("status") or "").strip()
+        ok_ = status.lower() == "good" or str(j.get("code")) == "1"   # funcionando: {"status": "Good", "message": "", "code": 1}
+        st, msg = ("ok" if ok_ else "mant"), str(j.get("message") or ("" if ok_ else status))[:300]
+        SRV_FALLOS[0] = 0
+    except Exception as e:
+        if SRV_FALLOS[0] == 0:
+            SRV_FALLOS[1] = now
+        SRV_FALLOS[0] += 1
+        if SRV_FALLOS[0] < 3:                            # hasta 3 fallos seguidos no se da por caido
+            with lock:
+                DB.setdefault("servidor", {})["t"] = now; dirty[0] = True
+            return None
+        st, msg = "caido", str(e)[:200]
+    with lock:
+        S = DB.setdefault("servidor", {})
+        ant_st = S.get("st")
+        S["t"], S["msg"] = now, msg
+        if ant_st == st:
+            dirty[0] = True
+            return None
+        desde = SRV_FALLOS[1] if st == "caido" else now
+        if ant_st:
+            S["ant"] = {"st": ant_st, "desde": S.get("desde") or desde, "fin": desde}
+        S["st"], S["desde"] = st, desde
+        if st == "ok":
+            caida = S.pop("caida", None) or (S.get("ant") or {}).get("desde", desde)
+        elif ant_st in (None, "ok") or not S.get("caida"):
+            S["caida"] = desde                           # inicio de la racha sin servidores (mant + caido seguidos)
+        dirty[0] = True
+    log(f"Servidores de Frontier: {ant_st or '?'} -> {st} ({msg})")
+    if st == "mant":
+        return f"🔧 Frontier en mantenimiento ({_hm(desde)}). Mensaje: «{msg}»"
+    if st == "caido":
+        return f"⛔ Los servidores de Frontier no responden desde {_hm(desde)}"
+    if ant_st in ("mant", "caido"):
+        return f"✅ Servidores de Elite de vuelta ({_hm(desde)}) · caídos {_dura(desde - caida)}"
+    return None                                          # primer arranque con todo bien: sin aviso
+
+def servidor_loop():
+    time.sleep(10)
+    while True:
+        try:
+            a_ = servidor_uno()
+            if a_:
+                discord(a_)                              # discord() tambien la guarda para La Cronica
+        except Exception as e:
+            log("Servidores de Frontier:", e)
+        time.sleep(300)
+
 # ---------- avisos a Discord (opcional: discord_webhook.txt junto a este archivo) ----------
 ES = {"Expansion": "Expansión", "War": "Guerra", "CivilWar": "Guerra civil", "Election": "Elecciones", "Retreat": "Retirada",
       "Boom": "Auge", "Bust": "Crisis", "Famine": "Hambruna", "Outbreak": "Epidemia", "Lockdown": "Confinamiento",
@@ -384,13 +452,15 @@ SECC = [("📌", "cronica"), ("🚨", "conflictos"), ("⚔", "conflictos"), ("�
         ("🛸", "vecindario"), ("🛬", "expansion"), ("🏃", "expansion"), ("📣", "expansion"), ("🆕", "expansion"), ("⚠", "expansion"),
         ("🏗", "obras"), ("🎉", "obras"), ("🏚", "estaciones"), ("🏳", "estaciones"), ("🏴", "estaciones"), ("🏕", "estaciones"),
         ("😟", "poblacion"), ("👥", "poblacion"), ("🔻", "poblacion"), ("🔺", "poblacion"), ("📈", "actividad"),
-        ("👾", "thargoides"), ("📊", "resumen"), ("🔄", "escucha"), ("🛡", "escucha"), ("🔴", "raxxla")]
+        ("👾", "thargoides"), ("📊", "resumen"), ("🔄", "escucha"), ("🛡", "escucha"), ("🔴", "raxxla"), ("🔧", "escucha"), ("⛔", "escucha")]   # v12.15: 🔧 ⛔ servidores de Frontier
 
 def noticia(txt, t):
     """[t, texto, seccion, urgente, sistema]"""
     linea = txt.split("\n")[0]
     sec = next((k for e, k in SECC if linea.startswith(e)), "otras")
-    urg = linea.startswith(("🚨", "🛬")) or "bajo ataque" in linea or "ya no está" in linea or "SISTEMA EN DERROTA" in linea
+    if linea.startswith("✅ Servidores de Elite"):
+        sec = "escucha"                                  # v12.15: la vuelta de los servidores no es un conflicto
+    urg = linea.startswith(("🚨", "🛬", "⛔")) or "bajo ataque" in linea or "ya no está" in linea or "SISTEMA EN DERROTA" in linea
     if sec == "poblacion" and linea.startswith("🔻") and "ventaja" in linea:
         sec = "conflictos"                               # ventaja baja
     nombres = _re.findall(r"\*\*(.+?)\*\*", linea)
@@ -620,7 +690,7 @@ def gh_loop():
                                  + json.dumps(DB.get("expansion"), sort_keys=True) + json.dumps(DB.get("codice"), sort_keys=True)
                                  + json.dumps(DB.get("ataques"), sort_keys=True) + json.dumps(DB.get("conflictos_hist"), sort_keys=True)
                                  + json.dumps(DB.get("rivales"), sort_keys=True) + json.dumps(DB.get("vecinos"), sort_keys=True)
-                                 + json.dumps(DB.get("noticias")) + json.dumps(DB.get("raxxla")) + json.dumps(DB.get("fija")) + json.dumps(DB.get("hemeroteca"))).encode()).hexdigest()
+                                 + json.dumps(DB.get("noticias")) + json.dumps(DB.get("raxxla")) + str((DB.get("servidor") or {}).get("st")) + json.dumps(DB.get("fija")) + json.dumps(DB.get("hemeroteca"))).encode()).hexdigest()
                 DB["t"] = time.time()                    # v11.7.1: siempre con la hora de la subida
                 body = json.dumps(dict(DB, sistemas=orden_sistemas(DB["sistemas"])), ensure_ascii=False, separators=(",", ":"))   # v11.3: compacto; v12.1: ordenado
             if h != last_h or time.time() - last_t > 6 * 3600:
@@ -2314,6 +2384,6 @@ def saver_loop():
 if __name__ == "__main__":
     load()
     log(f"Escucha EDDN {VERSION} · escuchando a '{FAC}' · {len(DB['sistemas'])} sistemas conocidos · puerto {CFG['puerto']}")
-    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop, visita_loop):
+    for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop, visita_loop, servidor_loop):
         threading.Thread(target=fn, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", CFG["puerto"]), H).serve_forever()
