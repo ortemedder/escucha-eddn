@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.15"               # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
+VERSION = "v12.16"               # v12.16: servidor.hist = ultimas 144 comprobaciones (12 h) [[t, st], ...], se conserva al reiniciar
+                                 # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
                                  # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
                                  # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
                                  # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
@@ -353,6 +354,15 @@ def tick_global_loop():                                  # tick de la galaxia (c
 # ---------- v12.15: estado de los servidores de Frontier ----------
 SRV_URL = "https://ed-server-status.orerve.net/"
 SRV_FALLOS = [0, 0]                                      # fallos seguidos, hora del primero
+SRV_HIST = 144                                           # v12.16: 12 h, una cada 5 min
+
+def _srv_hist(S, t, st):
+    """v12.16: anota una comprobacion en S["hist"] (la mas antigua primero). Llamar con lock."""
+    if st not in ("ok", "mant", "caido"):
+        return
+    h = S.get("hist") if isinstance(S.get("hist"), list) else []
+    h.append([t, st])
+    S["hist"] = h[-SRV_HIST:]
 
 def _hm(t):
     return time.strftime("%H:%M", time.localtime(t))
@@ -378,13 +388,16 @@ def servidor_uno():
         SRV_FALLOS[0] += 1
         if SRV_FALLOS[0] < 3:                            # hasta 3 fallos seguidos no se da por caido
             with lock:
-                DB.setdefault("servidor", {})["t"] = now; dirty[0] = True
+                S = DB.setdefault("servidor", {})
+                S["t"] = now; dirty[0] = True
+                _srv_hist(S, now, S.get("st"))           # v12.16: hasta el 3.er fallo sigue valiendo el estado anterior
             return None
         st, msg = "caido", str(e)[:200]
     with lock:
         S = DB.setdefault("servidor", {})
         ant_st = S.get("st")
         S["t"], S["msg"] = now, msg
+        _srv_hist(S, now, st)                            # v12.16
         if ant_st == st:
             dirty[0] = True
             return None
