@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.13"               # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
+VERSION = "v12.14"               # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
+                                 # v12.13: conflicto con estado "" (terminado): fase victoria/derrota/empate, terminado, al historial y aviso 🏁
                                  # v12.12: control en riesgo a 7 puntos (riesgo_ventaja), tendencia de 7 dias (sem) y 5 que suben/bajan en la semana
                                  # v12.12: por_visitar (sistemas sin datos recientes: bastiones nivel 1, nivel 2..., arquitectos de CDSN y al final los historicos "heredado *") y línea en el resumen
                                  # v12.11: retirada solo por debajo del 2,5 % (por encima se cancela); aviso de retirada cancelada
@@ -77,7 +78,7 @@ def load():
             if j.get("tick_global"): DB["tick_global"] = j["tick_global"]
             if (j.get("eddn") or {}).get("ultimo"): DB["eddn"]["ultimo"] = j["eddn"]["ultimo"]   # v11.7.1
             if j.get("thargoides"): DB["thargoides"] = j["thargoides"]
-            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer"):   # v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
+            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla"):   # v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
                 if j.get(k_): DB[k_] = j[k_]
     except (OSError, ValueError):
         pass
@@ -382,7 +383,7 @@ SECC = [("📌", "cronica"), ("🚨", "conflictos"), ("⚔", "conflictos"), ("�
         ("🛸", "vecindario"), ("🛬", "expansion"), ("🏃", "expansion"), ("📣", "expansion"), ("🆕", "expansion"), ("⚠", "expansion"),
         ("🏗", "obras"), ("🎉", "obras"), ("🏚", "estaciones"), ("🏳", "estaciones"), ("🏴", "estaciones"), ("🏕", "estaciones"),
         ("😟", "poblacion"), ("👥", "poblacion"), ("🔻", "poblacion"), ("🔺", "poblacion"), ("📈", "actividad"),
-        ("👾", "thargoides"), ("📊", "resumen"), ("🔄", "escucha"), ("🛡", "escucha")]
+        ("👾", "thargoides"), ("📊", "resumen"), ("🔄", "escucha"), ("🛡", "escucha"), ("🔴", "raxxla")]
 
 def noticia(txt, t):
     """[t, texto, seccion, urgente, sistema]"""
@@ -618,7 +619,7 @@ def gh_loop():
                                  + json.dumps(DB.get("expansion"), sort_keys=True) + json.dumps(DB.get("codice"), sort_keys=True)
                                  + json.dumps(DB.get("ataques"), sort_keys=True) + json.dumps(DB.get("conflictos_hist"), sort_keys=True)
                                  + json.dumps(DB.get("rivales"), sort_keys=True) + json.dumps(DB.get("vecinos"), sort_keys=True)
-                                 + json.dumps(DB.get("noticias")) + json.dumps(DB.get("fija")) + json.dumps(DB.get("hemeroteca"))).encode()).hexdigest()
+                                 + json.dumps(DB.get("noticias")) + json.dumps(DB.get("raxxla")) + json.dumps(DB.get("fija")) + json.dumps(DB.get("hemeroteca"))).encode()).hexdigest()
                 DB["t"] = time.time()                    # v11.7.1: siempre con la hora de la subida
                 body = json.dumps(dict(DB, sistemas=orden_sistemas(DB["sistemas"])), ensure_ascii=False, separators=(",", ":"))   # v11.3: compacto; v12.1: ordenado
             if h != last_h or time.time() - last_t > 6 * 3600:
@@ -1140,6 +1141,89 @@ def codice(m, t):
                   "cuerpo": m.get("BodyName") or "", "junto": mc[1], "ly": round(mc[0], 1), "t": t})
         DB["codice"] = sorted(L, key=lambda x: -(x.get("t") or 0))[:30]; dirty[0] = True
 
+# ---------- v12.14: ¿Dónde está RAXXLA? (La Crónica, en honor a MK1 EL PADRINO) ----------
+# En toda la galaxia, sin distinguir mayusculas: raxxla, dark wheel, omphalos, soontill.
+# DB["raxxla"] = {n: total desde el inicio, sem: ultimos 7 dias, lista: [50 mas recientes], dias: {AAAA-MM-DD: cuantas}}
+# Un mismo nombre en el mismo sistema cuenta una vez al dia. Codice, estacion y cuerpo (nombre del juego): aviso 🔴.
+RAX_B = _re.compile(rb"raxxla|dark[ _]?wheel|omphalos|soontill", _re.I)
+RAX_RE = _re.compile(r"raxxla|dark[ _]?wheel|omphalos|soontill", _re.I)
+RAX_JUEGO = {"codice": "entrada del códice", "estacion": "estación", "cuerpo": "cuerpo"}
+_rax_vistos = {}                                         # (sistema, nombre, dia) ya contados
+
+def _rax_cand(m, sch):
+    """[(tipo, nombre, hora)] de los campos donde se busca la palabra."""
+    c = []
+    if "/fsssignaldiscovered/" in sch:
+        for sg in m.get("signals") or []:
+            nm, ts = sg.get("SignalName") or "", iso2epoch(sg.get("timestamp"))
+            if sg.get("SignalType") == "FleetCarrier" or (sg.get("IsStation") and CALLSIGN.search(nm)):
+                c.append(("portanaves", nm, ts))
+            elif sg.get("IsStation"):
+                c.append(("estacion", nm, ts))
+            else:
+                c.append(("señal", nm, ts))
+        return c
+    if "/codexentry/" in sch:
+        c += [("codice", m.get("Name_Localised") or _cx(m.get("Name")), 0), ("codice", m.get("NearestDestination"), 0)]
+    if m.get("CarrierName"):                             # fcmaterials
+        c.append(("portanaves", m["CarrierName"], 0))
+    for k_ in ("StationName", "stationName"):
+        nm = m.get(k_)
+        if nm:
+            c.append(("portanaves" if _es_portanaves(nm, m.get("StationType") or "") else "estacion", nm, 0))
+    if "/approachsettlement/" in sch:
+        c.append(("estacion", m.get("Name"), 0))
+    for k_ in ("BodyName", "Body"):
+        c.append(("cuerpo", m.get(k_), 0))
+    return c
+
+def raxxla(pkt):
+    d = json.loads(pkt)
+    sch = d.get("$schemaRef", "")
+    gv = (d.get("header") or {}).get("gameversion") or ""
+    if gv.startswith("3.") or "legacy" in gv.lower() or "/test" in sch:
+        return
+    m = d.get("message") or {}
+    sysn = m.get("StarSystem") or m.get("systemName") or m.get("System") or ""
+    pos = m.get("StarPos")
+    pos = [round(x, 2) for x in pos] if pos and None not in pos else None
+    t0 = iso2epoch(m.get("timestamp")) or int(time.time())
+    avisos_ = []
+    for tipo, nm, ts in _rax_cand(m, sch):
+        mt = RAX_RE.search(nm or "")
+        if not mt:
+            continue
+        pal = "dark wheel" if mt.group(0).lower().startswith("dark") else mt.group(0).lower()
+        t = ts or t0
+        if t > time.time() + 3600:
+            continue                                     # fechas del futuro: basura
+        k = (sysn.lower(), nm.lower(), _dia(t))
+        with lock:
+            R = DB.setdefault("raxxla", {"n": 0, "sem": 0, "lista": [], "dias": {}})
+            if k in _rax_vistos or any((x.get("sys") or "").lower() == k[0] and (x.get("nombre") or "").lower() == k[1]
+                                       and _dia(x.get("t") or 0) == k[2] for x in R["lista"]):
+                continue
+            _rax_vistos[k] = t
+            R["n"] = R.get("n", 0) + 1
+            R.setdefault("dias", {})[k[2]] = R["dias"].get(k[2], 0) + 1
+            R["lista"].append({"id": R["n"], "t": t, "tipo": tipo, "nombre": nm, "sys": sysn, "pos": pos, "pal": pal})
+            R["lista"] = sorted(R["lista"], key=lambda x: -(x.get("t") or 0))[:50]
+            rax_sem(R); dirty[0] = True
+        log(f"RAXXLA #{R['n']}: {tipo} «{nm}» en {sysn} ({pal})")
+        if tipo in RAX_JUEGO and time.time() - t < 86400:
+            avisos_.append(f"🔴 RAXXLA: anomalía en **{sysn}**: {RAX_JUEGO[tipo]} **{nm}** (palabra «{pal}»)")
+    for a_ in avisos_:
+        discord(a_)
+
+def rax_sem(R):
+    """Con el cerrojo cogido: cuenta de los ultimos 7 dias y limpieza."""
+    lim = _dia(time.time() - 6 * 86400)
+    R["dias"] = {k: v for k, v in (R.get("dias") or {}).items() if k >= _dia(time.time() - 8 * 86400)}
+    R["sem"] = sum(v for k, v in R["dias"].items() if k >= lim)
+    hoy = _dia(time.time() - 86400)
+    for k in [k for k in _rax_vistos if k[2] < hoy]:
+        _rax_vistos.pop(k, None)
+
 # ---------- v11: alrededor y mas detalle ----------
 # - "vecinos" (raiz): sistemas a menos de vecinos_ly (30 al) con facciones en expansion o retirada,
 #   y a cuales de nuestros sistemas puede llegar cada expansion (menos de 7 facciones, a menos de expansion_ly).
@@ -1275,6 +1359,11 @@ def vecinos(sname, m, t, propio=False):
         log(m_.replace("**", "")); cronica(m_)           # v11.8: lo de otras facciones solo en La Cronica (no Discord)
 
 def process(pkt):
+    if RAX_B.search(pkt):                                # v12.14: ¿Dónde está RAXXLA? (toda la galaxia)
+        try:
+            raxxla(pkt)
+        except Exception as e:
+            log("RAXXLA:", e)
     hit = next((n for b_, n in mis_sistemas() if b_ in pkt), None)
     pp_ = b'"ControllingPower"' in pkt or b'"Powers"' in pkt
     tg_ = b'"ThargoidWar"' in pkt or any(b_ in pkt for b_ in NAMES.get("tg") or [])
@@ -2192,6 +2281,8 @@ def saver_loop():
                 rv_ = DB.get("rivales") or {}                    # v10: rivales sin noticias en 60 dias
                 for k in [k for k, v in rv_.items() if time.time() - (v.get("ult") or 0) > 60 * 86400]:
                     rv_.pop(k, None)
+                if DB.get("raxxla"):                             # v12.14: la semana va bajando aunque no llegue nada
+                    rax_sem(DB["raxxla"])
                 va_ = DB.get("vec_av") or {}                     # v11.8: expansiones publicadas sin noticias en 10 dias
                 for k in [k for k, v in va_.items() if time.time() - (v.get("ult") or 0) > 10 * 86400]:
                     va_.pop(k, None)
