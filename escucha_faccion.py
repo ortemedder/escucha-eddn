@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.18"               # v12.18: el relleno avisa si falla (no reutiliza el anterior) y no da por buenas descargas cortadas
+VERSION = "v12.19"               # v12.19: resultado de los conflictos por el salto de influencia si no se vio el final (como, salto); por_visitar no se pierde al reiniciar
+                                 # v12.18: el relleno avisa si falla (no reutiliza el anterior) y no da por buenas descargas cortadas
                                  # v12.17: guardado seguro con copia .bak, hilos que se relanzan, "ya no está" una sola vez y aviso al volver
                                  # v12.16: servidor.hist = ultimas 144 comprobaciones (12 h) [[t, st], ...], se conserva al reiniciar
                                  # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
@@ -127,12 +128,14 @@ def load():
             if j.get("tick_global"): DB["tick_global"] = j["tick_global"]
             if (j.get("eddn") or {}).get("ultimo"): DB["eddn"]["ultimo"] = j["eddn"]["ultimo"]   # v11.7.1
             if j.get("thargoides"): DB["thargoides"] = j["thargoides"]
-            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla", "servidor", "zona"):   # v12.15 / v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
+            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla", "servidor", "zona", "por_visitar"):   # v12.19 / v12.15 / v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
                 if j.get(k_): DB[k_] = j[k_]
     for v_ in DB["sistemas"].values():                   # v12.2: los que se quedaron con 0 % pasan a "ya no esta"
         if not v_.get("fuera") and v_.get("inf") is not None and v_.get("inf") <= 0:
             v_["fuera"] = True
             log("Ya no está (0 %):", v_.get("sys"))
+    limpia_noticias()                                    # v12.19
+    conf_repasa()                                        # v12.19
     try:
         with open(SYS_FILE, encoding="utf-8") as f:
             for l in f:
@@ -531,6 +534,23 @@ def noticia(txt, t):
         r.append(cuerpo[:2000])                          # v11.8: el resto de lineas (el resumen diario)
     return r
 
+def limpia_noticias():
+    """v12.19: al arrancar, quita los "ya no está" repetidos de un sistema (antes de la v12.17 se publicaban varias veces)."""
+    fuera, N = set(), []
+    for x in DB.get("noticias") or []:
+        txt, sis = x[1], x[4] if len(x) > 4 else ""
+        if sis and txt.startswith("⚠️") and "ya no está en" in txt:
+            if sis in fuera:
+                continue
+            fuera.add(sis)
+        elif sis and txt.startswith("🆕"):                # aparece o vuelve: el siguiente "ya no está" es nuevo
+            fuera.discard(sis)
+        N.append(x)
+    if len(N) != len(DB.get("noticias") or []):
+        log("Noticias repetidas quitadas:", len(DB["noticias"]) - len(N))
+        DB["noticias"] = N
+        dirty[0] = True
+
 def pasa_noticias():
     """Se llama sin el cerrojo cogido: mueve las noticias nuevas a DB["noticias"]."""
     with DQL:
@@ -618,7 +638,14 @@ def avisos(sysname, old, new):
     if vivos(old) and not new.get("conflictos"):
         c = vivos(old)[0]
         g_, p_ = c.get("ganados") or 0, c.get("perdidos") or 0
-        discord(f"🏁 **{sysname}**: terminó el conflicto contra **{c.get('contra')}** ({g_}-{p_} días, {'GANADO' if g_ > p_ else 'PERDIDO' if p_ > g_ else 'empate'})")
+        with lock:                                       # v12.19: el mismo resultado que el historial
+            h_ = next((h for h in DB.get("conflictos_hist") or [] if h.get("sys") == sysname and h.get("contra") == c.get("contra")
+                       and h.get("fin") == int(new.get("t") or 0)), {})
+        res = h_.get("res") or ("ganado" if g_ > p_ else "perdido" if p_ > g_ else "empate")
+        txt = {"ganado": "GANADO", "perdido": "PERDIDO", "desconocido": "resultado desconocido"}.get(res, res)
+        if h_.get("como") == "salto":
+            txt += f" por el salto de influencia, {h_['salto']:+.1f}".replace(".", ",")
+        discord(f"🏁 **{sysname}**: terminó el conflicto contra **{c.get('contra')}** (último marcador visto {g_}-{p_}, {txt})")
     if vivos(new) and not vivos(old):
         c = vivos(new)[0]
         tipo = {"war": "Guerra", "civilwar": "Guerra civil", "election": "Elecciones"}.get((c.get("tipo") or "").lower(), "Conflicto")
@@ -1818,6 +1845,8 @@ def conf_track(sysname, old, new, t, src):
                 lab = {"G": "✅ ganado", "P": "❌ perdido", "=": "➖ sin resultado", "?": "❔ no se sabe"}[res]
                 msgs.append(f"{'✉️' if (c.get('tipo') or '') == 'election' else '⚔️'} **{sysname}**: {tipo} contra **{r_}** · "
                             f"día {s_['dia'] - 1}/{DIAS_CONF} {lab} · van {g}-{p}")
+        if src == "EDDN" and c.get("estado") == "active":
+            s_["inf"] = new.get("inf")                    # v12.19: influencia congelada durante el conflicto
         s_.update({"tipo": c.get("tipo"), "g": g, "p": p, "mio": c.get("en_juego") or "", "suyo": c.get("en_juego_rival") or ""})
         if c.get("estado") == "active" and s_.get("ini"):
             fase = fase_conf(g, p, s_["dia"])
@@ -1838,15 +1867,51 @@ def conf_track(sysname, old, new, t, src):
             if not s_.get("ini") or s_.get("cerrado"):    # v12.13: ya pasó al historial al verlo terminado
                 continue
             g, p = s_.get("g") or 0, s_.get("p") or 0
-            res = "ganado" if g > p else "perdido" if p > g else "desconocido" if g == 3 or (s_.get("dia") or 0) >= DIAS_CONF else "empate"
+            ant = s_["inf"] if s_.get("inf") is not None else (old or {}).get("inf")
+            res, como, sal = res_salto(g, p, s_.get("dia"), ant, new.get("inf"))   # v12.19
             H = DB.setdefault("conflictos_hist", [])
             H.insert(0, {"sys": sysname, "contra": r_, "tipo": s_.get("tipo"), "ini": s_["ini"], "fin": int(t), "dias": s_.get("dia"),
                          "dia_exacto": s_.get("exacto"), "g": g, "p": p, "res": res, "res_dias": s_.get("res") or [],
                          "res_desde": s_.get("res0") or 1, "en_juego": s_.get("mio") or "", "en_juego_rival": s_.get("suyo") or "",
-                         "ctrl": bool((old or {}).get("ctrl")), "inf_antes": (old or {}).get("inf"), "inf_despues": new.get("inf")})
+                         "ctrl": bool((old or {}).get("ctrl")), "inf_antes": ant, "inf_despues": new.get("inf"),
+                         "como": como, "salto": sal})
             del H[50:]                                    # los 50 ultimos
     new["cseg"] = seg
     return msgs
+
+def res_salto(g, p, dia, antes, despues):
+    """v12.19: resultado de un conflicto cuyo final no se vio -> (res, como, salto).
+    La influencia está congelada durante el conflicto y al acabar salta: victoria unos +4, empate unos +2, derrota unos -4.
+    como: "visto" = marcador final · "salto" = deducido por el salto · "marcador" = solo el último marcador visto (puede haber cambiado)."""
+    sal = round(despues - antes, 2) if antes is not None and despues is not None else None
+    if max(g, p) >= 4:
+        return "ganado" if g > p else "perdido", "visto", sal
+    if sal is not None:                                   # fuera de 4,7 puede haber subidas de los dias siguientes: solo si el marcador lo apoya
+        if sal >= 3 and (g > p or sal <= 4.7):
+            return "ganado", "salto", sal
+        if sal <= -3 and (p > g or sal >= -4.7):
+            return "perdido", "salto", sal
+        if 1.5 <= sal <= 2.5 and g == p:
+            return "empate", "salto", sal
+    res = "ganado" if g > p else "perdido" if p > g else "desconocido" if g == 3 or (dia or 0) >= DIAS_CONF else "empate"
+    return res, "marcador", sal
+
+# v12.19: empates cuyo final (0-0, estado "") sí llegó, pero antes de la v12.13 y no se apuntó. (sistema, dia del fin) -> resultado
+CONF_CORRIGE = {("LHS 5116", "2026-12-11"): "empate", ("Haraka", "2026-12-10"): "empate"}
+
+def conf_repasa():
+    """v12.19: al arrancar, pone 'como' y 'salto' (y el resultado) a los conflictos del historial que no lo tienen."""
+    for h in DB.get("conflictos_hist") or []:
+        if h.get("como"):
+            continue
+        fijo = CONF_CORRIGE.get((h.get("sys"), time.strftime("%Y-%m-%d", time.gmtime(h.get("fin") or 0))))
+        if h.get("fin_visto"):
+            h["como"] = "visto"
+        elif fijo:
+            h.update({"res": fijo, "como": "visto"})
+        else:
+            h["res"], h["como"], h["salto"] = res_salto(h.get("g") or 0, h.get("p") or 0, h.get("dias"), h.get("inf_antes"), h.get("inf_despues"))
+        dirty[0] = True
 
 def res_fin(g, p):
     """v12.13: resultado de un conflicto terminado con su marcador final (4 dias gana; si nadie llega, el que tenga mas)."""
@@ -1875,7 +1940,7 @@ def conf_fin(sysname, old, new, c, s_, r_, g, p, t, src):
                  "res_desde": s_.get("res0") or 1, "en_juego": c.get("en_juego") or s_.get("mio") or "",
                  "en_juego_rival": c.get("en_juego_rival") or s_.get("suyo") or "", "ctrl": bool((old or {}).get("ctrl")),
                  "inf_antes": (old or {}).get("inf"), "inf_despues": new.get("inf"),
-                 "fase": fase, "fin_visto": True, "seguido": seguido})
+                 "fase": fase, "fin_visto": True, "seguido": seguido, "como": "visto"})
     del H[50:]
     s_.update({"cerrado": True, "fin": fin, "fase": fase, "tipo": c.get("tipo"), "g": g, "p": p})
     tipo = {"war": "la guerra", "civilwar": "la guerra civil", "election": "las elecciones"}.get((c.get("tipo") or "").lower(), "el conflicto")
@@ -2234,6 +2299,8 @@ def visita_loop():
     while True:
         try:
             a, b, c = prio_carga()
+            with lock:
+                DB["por_visitar"] = por_visitar()        # v12.19: sin esperar a los 5 min del guardado
             log(f"Por visitar: {a} bastiones, {b} sistemas de arquitectos de CDSN y {c} históricos")
         except Exception as e:
             log("Por visitar:", e)
