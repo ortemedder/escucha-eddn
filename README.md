@@ -46,10 +46,14 @@ journalctl -u escucha-eddn -f
 ```
 `github_token.txt` y `discord_webhook.txt` son claves: **no se suben nunca** (están en `.gitignore`).
 
-## Relleno con el archivo de EDDN (una sola vez)
+## Relleno con el archivo de EDDN
 EDDN no guarda nada, pero [edgalaxydata.space](https://edgalaxydata.space/EDDN) archiva todos sus mensajes por días.
 `relleno_eddn.py` saca de ahí las **visitas** (60 días), el **mapa de horas** (28 días) y el **histórico de influencia**
 de nuestros sistemas y los mezcla en `faccion.json` sin borrar nada (en cada día se queda con el número más alto).
+
+El escucha lo lanza solo (diario a las 6:30 y semanal los jueves). Para lanzarlo ya: `echo 2 > relleno_ya` en su carpeta.
+
+A mano, sin el escucha:
 ```bash
 python relleno_eddn.py descargar            # en el PC (tarda: baja varios GB); si se corta, se relanza y sigue
 # copiar relleno.json a /root/elite/escucha-eddn de la Orange Pi, y allí:

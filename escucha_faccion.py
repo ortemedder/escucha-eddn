@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.17"               # v12.17: guardado seguro con copia .bak, hilos que se relanzan, "ya no está" una sola vez y aviso al volver
+VERSION = "v12.18"               # v12.18: el relleno avisa si falla (no reutiliza el anterior) y no da por buenas descargas cortadas
+                                 # v12.17: guardado seguro con copia .bak, hilos que se relanzan, "ya no está" una sola vez y aviso al volver
                                  # v12.16: servidor.hist = ultimas 144 comprobaciones (12 h) [[t, st], ...], se conserva al reiniciar
                                  # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
                                  # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
@@ -2005,7 +2006,12 @@ def relleno(dias, motivo):
             cmd.append("--atraques")
         if CFG.get("relleno_senales", True):                # v12.5: zonas de conflicto y portanaves
             cmd.append("--senales")
-        subprocess.run(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=6 * 3600)
+        if os.path.exists(salida):                       # v12.18: nunca se aprovecha el resultado de otro dia
+            os.remove(salida)
+        p_ = subprocess.run(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=6 * 3600)
+        if p_.returncode != 0:
+            ult = p_.stdout.decode("utf-8", "replace").strip().split("\n")[-1]
+            raise RuntimeError(ult[-150:] or f"relleno_eddn.py acabó con código {p_.returncode}")
         with open(salida, encoding="utf-8") as f:
             R = json.load(f)
     except Exception as e:
@@ -2033,6 +2039,8 @@ def relleno(dias, motivo):
     txt = (f"🔄 Relleno con el archivo de EDDN ({motivo}): {len(R.get('hechos') or [])} días en {round((time.time() - t0) / 60)} min · "
            f"{nt} días de visitas mejorados · {nh} días del mapa de horas · {ni} puntos de influencia · "
            f"{nr} puntos de rivales · {nz} días con zonas de conflicto · {npn} portanaves")
+    if R.get("fallos"):
+        txt += f" · {len(R['fallos'])} día(s) sin descargar"
     log(txt)
     if motivo != "diario" or ni:                         # v12.5: el diario solo avisa si tapa un hueco del escucha
         discord(txt)

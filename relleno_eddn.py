@@ -11,8 +11,8 @@
 # PASO 2 (en la Orange Pi, con el escucha PARADO):   python3 relleno_eddn.py mezclar relleno.json faccion.json
 #     -> mezcla sin borrar nada: en cada dia se queda con el numero mas alto, y añade al historico de
 #        influencia los cambios anteriores a los que ya tenia. Guarda antes una copia (faccion.json.antes_relleno).
-import argparse, bz2, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
-from datetime import date, datetime, timedelta, timezone
+import argparse, bz2, copy, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
+from datetime import datetime, timedelta, timezone
 
 FAC = "Caballeros de Sion"
 DATOS = "https://raw.githubusercontent.com/ortemedder/cdsn-datos/main/faccion.json"
@@ -65,15 +65,20 @@ def lineas(url):
             if not trozo:
                 break
             leido += len(trozo)
-            datos = resto + dz.decompress(trozo)
-            *completas, resto = datos.split(b"\n")
+            partes = []
+            while trozo:                                # puede haber varios bloques bz2 seguidos en el mismo archivo
+                if dz.eof:
+                    dz = bz2.BZ2Decompressor()
+                partes.append(dz.decompress(trozo))
+                trozo = dz.unused_data if dz.eof else b""
+            *completas, resto = (resto + b"".join(partes)).split(b"\n")
             yield from completas
-            if dz.eof and dz.unused_data:               # varios bloques bz2 seguidos en el mismo archivo
-                d2 = dz.unused_data; dz = bz2.BZ2Decompressor(); resto += dz.decompress(d2)
             if time.time() - aviso > 5:
                 aviso = time.time()
                 pct = f" ({100 * leido / total:.0f} %)" if total else ""
                 print(f"\r      {mb(leido)}{pct} · {leido / max(1, time.time() - t0) / 1048576:.1f} MB/s   ", end="", flush=True)
+        if not dz.eof or leido < total:                 # cortado a medias: el dia no vale
+            raise OSError(f"descarga incompleta ({mb(leido)} de {mb(total)})")
         if resto.strip():
             yield resto
     print("\r" + " " * 60 + "\r", end="")
@@ -166,6 +171,12 @@ def procesa_dia(d, tipos, sistemas, R, base):
     return vistos
 
 
+def guarda(ruta, R):
+    with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(R, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(ruta + ".tmp", ruta)
+
+
 def descargar(a):
     sistemas = set(mis_sistemas(a.lista))
     print(f"{len(sistemas)} sistemas de CDSN")
@@ -183,23 +194,31 @@ def descargar(a):
             print(f"{len(vacios)} días sin datos se volverán a intentar: {', '.join(vacios)}")
         print(f"Sigo donde lo dejé: {len(R['hechos'])} días ya hechos")
     t0 = time.time()
+    fallos = []
+    R.pop("fallos", None)
     for k, d in enumerate(dias, 1):
         if d in R["hechos"]:
             continue
         print(f"[{k}/{len(dias)}] {d}")
+        antes = copy.deepcopy(R["sistemas"])             # un dia a medias no se guarda (contaria doble al repetirlo)
         n = procesa_dia(d, tipos, sistemas, R["sistemas"], a.url.rstrip("/"))
+        if n is None or n == -1:
+            R["sistemas"] = antes
         if n is None:
-            print("   se ha cortado: vuelve a lanzar el script y seguirá por este día")
-            break
+            fallos.append(d)
+            print("   se ha cortado: se volverá a intentar la próxima vez")
+            continue
         if n == -1:
             print("   ese día aún no está en el archivo (lo publican con retraso); se intentará la próxima vez")
             continue
         R["hechos"].append(d)
-        tmp = a.salida + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(R, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp, a.salida)
+        guarda(a.salida, R)
         print(f"   {n} mensajes de nuestros sistemas · llevas {(time.time() - t0) / 60:.0f} min")
+    if fallos:
+        R["fallos"] = fallos
+    guarda(a.salida, R)                                  # siempre, tambien si el archivo aun no tiene ningun dia
+    if fallos and not R["hechos"]:
+        sys.exit(f"No se ha podido descargar ningún día ({', '.join(fallos)})")
     print(f"\nHecho: {len(R['hechos'])} de {len(dias)} días en {a.salida} ({os.path.getsize(a.salida) // 1024 if os.path.exists(a.salida) else 0} KB).")
     print("Ahora pásalo a la Orange Pi y haz el paso 2 (mezclar).")
 
