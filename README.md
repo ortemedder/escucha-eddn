@@ -14,7 +14,7 @@ la [cdsn-web](https://github.com/ortemedder/cdsn-web) y el [escucha-s3](https://
 - **Tick de cada sistema**: lo detecta cuando cambia la influencia y cruza las ventanas de varios días
   para prever el siguiente (`tick_ult`, `tick_prox`, `tick_disp`). Además, el **tick global** de
   [tick.edcd.io](https://tick.edcd.io) como respaldo (`tick_global`).
-- **Histórico de influencia** (`hinf`, últimos 14 cambios).
+- **Histórico de influencia** (`hinf`, últimos 60 cambios).
 - **Filtro de datos sospechosos**: descarta datos de EDDN sin sentido y espera confirmación de otro piloto en saltos grandes.
 - **Guerra thargoide**: en tus sistemas (campo `thargoid` de cada sistema) y en los de menos de 20 al
   (`thargoides`: estado, progreso, puertos, tiempo restante y sistema propio más cercano). Aviso por Discord al cambiar.
@@ -29,6 +29,8 @@ la [cdsn-web](https://github.com/ortemedder/cdsn-web) y el [escucha-s3](https://
 - **Discord** (opcional): avisos de sistemas nuevos, conflictos, retiradas, expansiones, ventaja baja,
   y resumen diario a las 21:00.
 - **Red local**: `http://IP:8090/faccion.json`.
+- **Guardado seguro (v12.17)**: copias `.bak` de `faccion.json`, `trafico.json` e `historial.json`. Si un archivo se
+  daña, usa la copia o la de GitHub; si no puede recuperarlo, no arranca (para no pisar los datos buenos).
 
 ## Instalación
 ```bash

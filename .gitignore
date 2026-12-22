@@ -7,6 +7,8 @@ faccion.json
 faccion.json.tmp
 trafico.json
 trafico.json.tmp
+historial.json
+historial.json.tmp
 # Configuracion local y copias
 config.json
 sistemas.txt
