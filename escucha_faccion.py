@@ -4,7 +4,8 @@
 # - EDDN en directo (solo galaxia actual, no Legacy)
 # - EDSM cada 6 h para los sistemas de los que no llega nada
 # Configuracion: config.json junto a este archivo.
-VERSION = "v12.16"               # v12.16: servidor.hist = ultimas 144 comprobaciones (12 h) [[t, st], ...], se conserva al reiniciar
+VERSION = "v12.17"               # v12.17: guardado seguro con copia .bak, hilos que se relanzan, "ya no está" una sola vez y aviso al volver
+                                 # v12.16: servidor.hist = ultimas 144 comprobaciones (12 h) [[t, st], ...], se conserva al reiniciar
                                  # v12.15: estado de los servidores de Frontier (servidor) cada 5 min; avisos 🔧 ⛔ ✅ a Discord y La Crónica
                                  # v12.14.1: aviso 🔴 de RAXXLA solo con códice o cuerpo (las estaciones las bautiza el arquitecto)
                                  # v12.14: ¿Dónde está RAXXLA? (raxxla): raxxla, dark wheel, omphalos y soontill en toda la galaxia; aviso 🔴 si lo puso el juego
@@ -47,7 +48,7 @@ VERSION = "v12.16"               # v12.16: servidor.hist = ultimas 144 comprobac
                                  #      quien sube cuando bajamos, vigilancia de rivales y avisos de conflicto a Discord
                                  # v9: posibles ataques por pico de visitas (aviso por Discord e historial)
                                  # v8: rivales, estaciones, mercado, atraques, saltos, rutas, expansion y codice
-import base64, calendar, hashlib, json, math, os, threading, time, urllib.error, urllib.request, urllib.parse, zlib
+import base64, calendar, hashlib, json, math, os, threading, time, traceback, urllib.error, urllib.request, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,11 +58,14 @@ CFG = {"faccion": "Caballeros de Sion", "puerto": 8090, "edsm_horas": 6, "github
        "relleno_atraques": True, "relleno_senales": True,
        "diario_hora": 6, "diario_min": 30, "diario_atras": 2,
        "visitar_h": 84, "web_github": "ortemedder/cdsn-web", "riesgo_ventaja": 7}   # v12.12: horas sin datos para "por visitar" (84 h = DATO OBSOLETO de la web)   # v12.5: relleno diario a las 6:30 (hora de la Orange Pi), ultimos 2 dias; diario_hora -1 = nunca   # v12.3: relleno los jueves (0 lunes .. 6 domingo; -1 nunca) a las 7:10 UTC (mantenimiento), ultimos 8 dias
+CFG_ERROR = ""                                       # v12.17: un config.json con errores se dice al arrancar
 try:
     with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
         CFG.update(json.load(f))
-except (OSError, ValueError):
+except FileNotFoundError:
     pass
+except (OSError, ValueError) as e:
+    CFG_ERROR = str(e)
 FAC = CFG["faccion"]
 DATA_FILE = os.path.join(HERE, "faccion.json")
 SYS_FILE = os.path.join(HERE, "sistemas.txt")
@@ -72,19 +76,58 @@ dirty = [False]
 def log(*a):
     print(time.strftime("%d/%m %H:%M:%S"), *a, flush=True)
 
-def load():
+# ---------- v12.17: guardado seguro ----------
+DISCO = threading.Lock()                             # dos hilos no escriben a la vez el mismo .tmp
+
+def guarda(ruta, txt):
+    """Escribe en un .tmp, lo asegura en la tarjeta (fsync) y lo cambia de golpe."""
+    with DISCO:
+        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
+            f.write(txt)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(ruta + ".tmp", ruta)
+
+def lee_json(ruta, remoto=""):
+    """El archivo; si esta dañado o falta, su copia .bak; si hay archivos pero ninguno vale, la copia de GitHub
+    (remoto). Sin ninguna se para (systemd lo relanza): asi nunca se sube un archivo vacio encima del bueno.
+    Sin 'remoto' se sigue en vacio. None = no habia nada (instalacion nueva)."""
+    hay = False
+    for r_ in (ruta, ruta + ".bak"):
+        try:
+            with open(r_, encoding="utf-8") as f:
+                j = json.load(f)
+            if not isinstance(j, dict):
+                raise ValueError("no es un objeto JSON")
+            if r_ != ruta:
+                log("Recuperado de la copia:", r_)
+            return j
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            hay = True
+            log("No se puede leer", r_, "·", e)
+    if not hay or not remoto:
+        return None
     try:
-        with open(DATA_FILE, encoding="utf-8") as f:
-            j = json.load(f)
+        url = f"https://raw.githubusercontent.com/{CFG['github']}/main/{remoto}?{int(time.time())}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "PanelEliteRPi-escucha/1.0"}), timeout=60) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        log("Recuperado de GitHub:", remoto)
+        return j
+    except Exception as e:
+        raise SystemExit(f"{ruta} está dañado y no se puede recuperar de GitHub ({e}): no arranco para no pisar los datos")
+
+def load():
+    j = lee_json(DATA_FILE, "faccion.json")
+    if j:
         if j.get("faccion") == FAC:
             DB["sistemas"] = j.get("sistemas") or {}
             if j.get("tick_global"): DB["tick_global"] = j["tick_global"]
             if (j.get("eddn") or {}).get("ultimo"): DB["eddn"]["ultimo"] = j["eddn"]["ultimo"]   # v11.7.1
             if j.get("thargoides"): DB["thargoides"] = j["thargoides"]
-            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla", "servidor"):   # v12.15 / v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
+            for k_ in ("expansion", "codice", "ataques", "conflictos_hist", "rivales", "vecinos", "relleno", "noticias", "fija", "hemeroteca", "vec_av", "resumen_ayer", "raxxla", "servidor", "zona"):   # v12.15 / v12.14 / v8 / v9 / v10 / v11 / v11.4 / v11.6 / v11.8
                 if j.get(k_): DB[k_] = j[k_]
-    except (OSError, ValueError):
-        pass
     for v_ in DB["sistemas"].values():                   # v12.2: los que se quedaron con 0 % pasan a "ya no esta"
         if not v_.get("fuera") and v_.get("inf") is not None and v_.get("inf") <= 0:
             v_["fuera"] = True
@@ -98,14 +141,17 @@ def load():
     except OSError:
         pass
 
+copia_t = [0]                                        # v12.17: ultima copia .bak de faccion.json (una por hora)
+
 def save():
     with lock:
         DB["t"] = time.time()
         txt = json.dumps(DB, ensure_ascii=False, separators=(",", ":"))
         dirty[0] = False
-    with open(DATA_FILE + ".tmp", "w", encoding="utf-8") as f:
-        f.write(txt)
-    os.replace(DATA_FILE + ".tmp", DATA_FILE)
+    guarda(DATA_FILE, txt)
+    if time.time() - copia_t[0] > 3600:
+        guarda(DATA_FILE + ".bak", txt)
+        copia_t[0] = time.time()
 
 def iso2epoch(s):
     try:
@@ -143,7 +189,7 @@ def update(sysname, t, facs, ctrl_name, src, conflicts=(), extra=None):
                 old.update(fill); dirty[0] = True
             return False
         if not me:
-            if old and old.get("inf") is not None:
+            if old and old.get("inf") is not None and not old.get("fuera"):   # v12.17: se avisa una sola vez
                 DB["sistemas"][sysname] = {"sys": sysname, "t": t, "src": src, "fuera": True, "inf": 0}
                 dirty[0] = True
                 log("¡", FAC, "ya no está en", sysname, "!")
@@ -556,6 +602,9 @@ def discord_loop():
                 item[2] = time.time() + r                # el resto espera detras, en orden
 
 def avisos(sysname, old, new):
+    if old and old.get("fuera"):                         # v12.17: CDSN vuelve a un sistema que habia perdido
+        discord(f"🆕 **{FAC}** vuelve a **{sysname}** ({new['inf']:.1f} %)")
+        return
     if not old or old.get("inf") is None or old.get("t", 0) == 0:
         if old is None and new.get("src") == "EDDN":
             discord(f"🆕 **{FAC}** aparece en **{sysname}** ({new['inf']:.1f} %)")
@@ -667,6 +716,10 @@ def resumen_loop():
         lt = time.localtime()
         if lt.tm_hour == CFG["resumen_hora"] and hecho != lt.tm_yday:
             hecho = lt.tm_yday
+            u_ = (DB.get("resumen_ayer") or {}).get("t")
+            ul = time.localtime(u_) if u_ else None
+            if ul and ul[:3] == lt[:3] and ul.tm_hour >= CFG["resumen_hora"]:   # v12.17: ya se mando antes de reiniciar
+                continue
             resumen()
 
 # ---------- v12.1: orden de importancia para el radar ESP32 (solo le caben 140) ----------
@@ -761,11 +814,7 @@ import math, re as _re
 FAC_B = FAC.encode("utf-8")
 NAMES = {"b": [], "t": 0}
 TRAF_FILE = os.path.join(HERE, "trafico.json")
-try:
-    with open(TRAF_FILE, encoding="utf-8") as _f:
-        TRAF = {k: {d: set(v) for d, v in dd.items()} for k, dd in json.load(_f).items()}
-except (OSError, ValueError):
-    TRAF = {}
+TRAF = {k: {d: set(v) for d, v in dd.items()} for k, dd in (lee_json(TRAF_FILE) or {}).items()}
 CALLSIGN = _re.compile(r"\b([A-Z0-9]{3}-[A-Z0-9]{3})\b")
 ZONA_LY = 20.0
 
@@ -788,9 +837,10 @@ def cerca(pos):
 
 def traf_save():
     try:
-        with open(TRAF_FILE + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({k: {d: sorted(v) for d, v in dd.items()} for k, dd in TRAF.items()}, f)
-        os.replace(TRAF_FILE + ".tmp", TRAF_FILE)
+        with lock:                                       # v12.17: que no cambie mientras se copia
+            txt = json.dumps({k: {d: sorted(v) for d, v in dd.items()} for k, dd in TRAF.items()})
+        guarda(TRAF_FILE, txt)
+        guarda(TRAF_FILE + ".bak", txt)
     except OSError as e:
         log("trafico:", e)
 
@@ -800,11 +850,7 @@ def traf_save():
 # portanaves: {sistema: {"XXX-XXX": {"n": nombre, "d": primera vez, "u": ultima vez}}}
 HIST_FILE = os.path.join(HERE, "historial.json")
 HIST_DIAS = 60
-try:
-    with open(HIST_FILE, encoding="utf-8") as _f:
-        HIST = json.load(_f)
-except (OSError, ValueError):
-    HIST = {}
+HIST = lee_json(HIST_FILE, "historial.json") or {}
 for _k in ("rivales", "zonas", "portanaves"):
     HIST.setdefault(_k, {})
 hist_dirty = [False]
@@ -863,9 +909,8 @@ def hist_texto():
 def hist_save():
     try:
         txt = hist_texto()
-        with open(HIST_FILE + ".tmp", "w", encoding="utf-8") as f:
-            f.write(txt)
-        os.replace(HIST_FILE + ".tmp", HIST_FILE)
+        guarda(HIST_FILE, txt)
+        guarda(HIST_FILE + ".bak", txt)
         hist_dirty[0] = False
     except OSError as e:
         log("historial:", e)
@@ -1475,15 +1520,15 @@ def process(pkt):
     # trafico: comandantes distintos por dia (id anonimo de EDDN)
     if mine and not mine.get("fuera") and hdr.get("uploaderID") and abs(time.time() - t) < 36 * 3600:   # v11.4.1: sin fechas basura
         day = time.strftime("%Y-%m-%d", time.gmtime(t))
-        dd = TRAF.setdefault(sname, {})
-        ids = dd.setdefault(day, set())
         uid = str(hdr["uploaderID"])[:12]
-        if uid not in ids:
-            ids.add(uid)
-            for old_ in sorted(dd)[:-9]:                 # 9 dias: hoy, ayer y 7 para la media del pico
-                dd.pop(old_, None)
-            with lock:                                   # v11.3: los numeros se guardan 60 dias (los ids solo 9)
-                tr_ = dict(mine.get("trafico") or {})
+        with lock:                                       # v12.17: TRAF solo se toca con el cerrojo
+            dd = TRAF.setdefault(sname, {})
+            ids = dd.setdefault(day, set())
+            if uid not in ids:
+                ids.add(uid)
+                for old_ in sorted(dd)[:-9]:             # 9 dias: hoy, ayer y 7 para la media del pico
+                    dd.pop(old_, None)
+                tr_ = dict(mine.get("trafico") or {})    # v11.3: los numeros se guardan 60 dias (los ids solo 9)
                 tr_.update({k: len(v) for k, v in dd.items()})
                 lim_ = _dia(time.time() - 60 * 86400)
                 mine["trafico"] = dict(sorted((k, v) for k, v in tr_.items() if k > lim_))
@@ -1575,7 +1620,8 @@ def eddn_loop():
                 try:
                     process(zlib.decompress(raw))
                 except Exception as e:                   # un mensaje raro no corta la escucha
-                    DB["eddn"]["malos"] = DB["eddn"].get("malos", 0) + 1
+                    with lock:
+                        DB["eddn"]["malos"] = DB["eddn"].get("malos", 0) + 1
                     if DB["eddn"]["malos"] % 100 == 1:
                         log("EDDN mensaje:", e)
         except Exception as e:
@@ -2394,9 +2440,21 @@ def saver_loop():
             except OSError as e:
                 log("guardar:", e)
 
+def vigilado(fn):
+    """v12.17: si un hilo falla, se apunta el error y se relanza al minuto (antes moria en silencio)."""
+    while True:
+        try:
+            fn()
+            return
+        except Exception:
+            log(f"Fallo en {fn.__name__}, se relanza en 60 s:\n{traceback.format_exc()}")
+            time.sleep(60)
+
 if __name__ == "__main__":
+    if CFG_ERROR:
+        log("config.json con errores, se usan los valores de serie:", CFG_ERROR)
     load()
     log(f"Escucha EDDN {VERSION} · escuchando a '{FAC}' · {len(DB['sistemas'])} sistemas conocidos · puerto {CFG['puerto']}")
     for fn in (eddn_loop, edsm_loop, saver_loop, gh_loop, discord_loop, resumen_loop, tick_global_loop, relleno_loop, fija_loop, arq_loop, inara_loop, ops_loop, respaldo_loop, visita_loop, servidor_loop):
-        threading.Thread(target=fn, daemon=True).start()
+        threading.Thread(target=vigilado, args=(fn,), daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", CFG["puerto"]), H).serve_forever()
