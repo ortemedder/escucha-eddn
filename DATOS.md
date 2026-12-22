@@ -161,6 +161,7 @@ Uno por conflicto terminado, el más reciente primero (50 como mucho):
 `res` (`ganado`, `perdido`, `empate` o `desconocido` si iba 3-3 o era el día 7 empatado), `res_dias`, `res_desde`,
 `en_juego`, `en_juego_rival`, `ctrl` (si lo controlábamos), `inf_antes`, `inf_despues`.
 **v12.13:** si EDDN lo da terminado (estado `""`), entra con el marcador final y el resultado por las reglas (4 días gana; 7 como mucho; si nadie llega a 4, gana quien tenga más), aunque no se viera el último día. Campos nuevos: `fase` (`victoria`, `derrota`, `empate`), `fin_visto` (`true`) y `seguido` (`false` si el escucha no lo vio activo: `ini` es entonces una estimación = `fin` − `dias`). En esos, `g`-`p` es el marcador final, no el de antes del último día.
+**v12.19:** si no se vio el final, el resultado se deduce del salto de influencia (congelada durante el conflicto): unos +4 victoria, +2 empate, −4 derrota. Campos nuevos: `como` (`visto` = marcador final; `salto` = deducido; `marcador` = solo el último marcador visto, que pudo cambiar) y `salto` (puntos, puede ser null o faltar). `desconocido` queda solo para empatados en el día 7, o 3-3, sin un salto claro.
 
 ## 5. Rivales vigilados (`rivales`, v10)
 `rivales["Facción"]`: `veces` (cuántas veces nos ha hecho daño), `sis` (sistemas, 10 como mucho), `motivo`
