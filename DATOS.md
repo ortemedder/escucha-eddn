@@ -25,7 +25,7 @@ Horas: siempre en **segundos UTC** (epoch). Influencias: en **%** (0–100, con 
 | Cabecera de EDDN (`uploaderID`) | Todos | **Visitas**: pilotos distintos por día (id anónimo, no se sabe quién es) |
 | **EDSM** (cada 6 h) | API | Facciones de los sistemas sin datos de EDDN (**sin conflictos**) y coordenadas |
 | **tick.edcd.io** (cada 30 min) | API | Hora del último tick de la galaxia |
-| **edgalaxydata.space** (jueves a las 7:10 UTC y a mano, v12.3) | Archivo diario de EDDN | Relleno de visitas, mapa de horas e influencia de los días en que el escucha estuvo caído (`relleno_eddn.py`) |
+| **edgalaxydata.space** (a diario a las 6:30, los jueves a las 7:10 UTC y a mano) | Archivo diario de EDDN | Relleno de visitas, mapa de horas e influencia de los días en que el escucha estuvo caído (`relleno_eddn.py`) |
 
 Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el avance de las obras (Spansh tampoco tiene el arquitecto; se ve en Inara), qué misiones hace, en qué día va un conflicto (lo cuenta el escucha) ni el resultado de cada día (lo deduce el escucha).
 
@@ -52,7 +52,7 @@ Lo que **no** da EDDN: quién es cada piloto, el arquitecto de un sistema ni el 
 | `ataques.hist` | Últimos 30 posibles ataques terminados: lo de arriba + `fin`, `dif`, `res` (recuperada/perdida) | v9 |
 | **`conflictos_hist`** | **Últimos 50 conflictos terminados** (ver punto 4) | **v10** |
 | `rivales` | Facciones vigiladas (ver punto 5) | v10 |
-| `relleno` | Último relleno con el archivo de EDDN: `t`, `motivo` (semanal / a mano), `dias`, `visitas`, `horas`, `influencia` (mejorados), `min`, `error` | v11.4 |
+| `relleno` | Último relleno con el archivo de EDDN: `t`, `motivo` (diario / semanal / a mano), `dias`, `visitas`, `horas`, `influencia` (mejorados), `min`, `error` | v11.4 |
 | **`noticias`** | **Los 300 últimos avisos (los mismos de Discord), para La Crónica de Sion de la web:** `[hora, texto, sección, urgente 0/1, sistema]` y, si la noticia tiene varias líneas (resumen diario), un 6.º campo con el resto. Secciones: cronica, conflictos, expansion (lo nuestro y 🛬 facciones que llegan a nuestros sistemas), vecindario (🛸 expansiones de otras facciones, solo en la web, v11.8), obras, estaciones, poblacion, actividad, thargoides, resumen, escucha, otras | **v11.6 / v11.8** |
 | **`fija`**, **`hemeroteca`** | Noticia fija que escribe el almirante en `noticia_fija.txt` (cdsn-datos): `fija` = `{n: [[titular, texto]...], desde}`; `hemeroteca` = las 100 últimas que se quitaron o cambiaron: `{tit, txt, desde, hasta}`, la más nueva primero | **v11.7** |
 | `vec_av` | **v11.8: expansiones de otras facciones ya publicadas en La Crónica, una por facción:** `{"Facción": {ini, ult, orig: [sistemas donde se vio], obj: {sistema nuestro: al}}}`. Se borra al ver la facción sin expansión (noticia "terminó su expansión") o tras 10 días sin noticias | **v11.8** |
@@ -168,7 +168,7 @@ Uno por conflicto terminado, el más reciente primero (50 como mucho):
 Si un rival vigilado sube 2 puntos o más en **otro** sistema nuestro, aviso a Discord (uno al día por sistema).
 
 ## 6. Avisos a Discord
-Facción nueva en un sistema · ya no está · ventaja baja · conflicto que empieza ✉/⚔ · **resultado de cada día del conflicto** (v10) ·
+Facción nueva en un sistema · ya no está (una sola vez) · **vuelve a un sistema** (v12.17) · ventaja baja · conflicto que empieza ✉/⚔ · **resultado de cada día del conflicto** (v10) ·
 **fases DÍA DECISIVO, SISTEMA EN DERROTA, sin remedio, A UN DÍA DE GANAR y VICTORIA SEGURA** (v10) · conflicto terminado ·
 retirada / expansión / guerra / elecciones · rival que sube 3 ticks · **rival vigilado que sube en otro sistema** (v10) ·
 estación ganada o perdida · **estación dañada / bajo ataque y su vuelta a la normalidad** (v11) · **asentamiento ganado o perdido** (v11) · **obra nueva y obra terminada** (v11.1) · **expansión de otra facción que puede llegar a nuestros sistemas** (v11) · **otra facción en retirada en un sistema nuestro** (v11) · **felicidad de CDSN que baja a descontenta o peor** (v11) · **cambio de seguridad y de población (5 % o más)** (v11) · pico de saltos · thargoides · dato sospechoso · POSIBLE ATAQUE (no salta si hay conflicto, v10) y su final · **servidores de Frontier: mantenimiento 🔧, no responden ⛔ y de vuelta ✅** (v12.15) · resumen diario a las 21:00.
@@ -177,7 +177,7 @@ estación ganada o perdida · **estación dañada / bajo ataque y su vuelta a la
 `vecinos["Sistema"]`: sistemas (nuestros o a menos de `vecinos_ly` = 30 al) donde **otra** facción está en expansión o retirada.
 `pos`, `ly` y `junto` (nuestro sistema más cercano), `propio` (es nuestro), `nfac`, `t`,
 `exp`: `[{n, inf, est: "pend"/"act", obj: [[sistema nuestro, ly], ...]}]` (`obj` = nuestros sistemas a menos de `expansion_ly` (20 al), con menos de 7 facciones y sin esa facción: adonde puede llegar),
-`ret`: `[{n, inf, est}]`. Se borran tras 10 días sin noticias.
+`ret`: `[{n, inf, est}]`. Se borran tras 7 días sin noticias (v12.7).
 
 ## 8. Ideas para más adelante (datos que EDDN manda y no guardamos)
 - Cuerpos escaneados (`Scan`, `FSSAllBodiesFound`) en nuestros sistemas (v12.6 ya guarda los anillos y sus hotspots).
